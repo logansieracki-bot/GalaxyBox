@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GalaxyBox</title>
+<meta name="description" content="A galactic god-sandbox: watch civilizations explore, catch plagues, hold elections and go to war.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<!-- BODY:START -->
+<div id="app">
+  <canvas id="map" aria-label="Galaxy map"></canvas>
+
+  <header id="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>GalaxyBox</div>
+    <div class="clock"><span id="date" class="num">Year 1</span><span id="date-sub" class="num">Month 1</span></div>
+    <div class="seg" id="speed" role="group" aria-label="Simulation speed">
+      <button data-speed="0" title="Pause (Space)" aria-label="Pause">❚❚</button>
+      <button data-speed="1" title="Slow (1)" aria-label="Slow">1×</button>
+      <button data-speed="2" title="Normal (2)" aria-label="Normal">2×</button>
+      <button data-speed="3" title="Fast (3)" aria-label="Fast">3×</button>
+      <button data-speed="4" title="Fastest (4)" aria-label="Fastest">4×</button>
+    </div>
+    <div class="seg" id="modes" role="group" aria-label="Map mode">
+      <button data-mode="political">Political</button>
+      <button data-mode="diplomacy">Diplomacy</button>
+      <button data-mode="disease">Disease</button>
+      <button data-mode="trade">Trade</button>
+      <button data-mode="species">Species</button>
+    </div>
+    <div id="stats" class="stats"></div>
+    <div class="menu">
+      <button id="btn-new">New galaxy</button>
+      <button id="btn-save">Save</button>
+      <button id="btn-load">Load</button>
+      <button id="btn-help" aria-label="Help">?</button>
+    </div>
+  </header>
+
+  <nav id="toolbar" aria-label="God powers"></nav>
+  <div id="hint" hidden></div>
+  <div id="mode-note" hidden></div>
+  <div id="flash" hidden></div>
+
+  <aside id="panel" aria-label="Inspector">
+    <div id="tabs" role="tablist">
+      <button data-tab="inspect">Inspect</button>
+      <button data-tab="civs">Nations</button>
+      <button data-tab="plagues">Plagues</button>
+      <button data-tab="galaxy">Galaxy</button>
+      <button data-tab="chronicle">Chronicle</button>
+    </div>
+    <div id="panel-body"></div>
+  </aside>
+  <button id="panel-toggle" aria-label="Show or hide the inspector">☰ Info</button>
+
+  <div id="toasts" aria-live="polite"></div>
+  <div id="tooltip" hidden></div>
+  <div id="modal" hidden><div class="modal-card" id="modal-card" role="dialog" aria-modal="true"></div></div>
+</div>
+<!-- BODY:END -->
+<!-- SCRIPTS:START -->
+<script src="js/util.js"></script>
+<script src="js/names.js"></script>
+<script src="js/data.js"></script>
+<script src="js/galaxy.js"></script>
+<script src="js/species.js"></script>
+<script src="js/civ.js"></script>
+<script src="js/politics.js"></script>
+<script src="js/diplomacy.js"></script>
+<script src="js/disease.js"></script>
+<script src="js/fleets.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/powers.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+<!-- SCRIPTS:END -->
+</body>
+</html>
