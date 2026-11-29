@@ -386,12 +386,13 @@
       if (w._enemies[b.id] && w._enemies[b.id].size) continue;
       const ra = a.relations[id], rb = b.relations[a.id];
       const small = b.townIds.length <= 2;
-      if (!rb || ra.op < (small ? 30 : 45) || rb.op < (small ? 25 : 45)) continue;
+      const crowd = w._crowd || 1;
+      if (!rb || ra.op < (small ? 30 : 45) / crowd || rb.op < (small ? 25 : 45) / crowd) continue;
       const same = a.speciesId === b.speciesId;
       if (!same && !(a.ideo[2] > 0.5 && b.ideo[2] > 0.5)) continue;
       if (U.ideoDist(a.ideo, b.ideo) > (small ? 2 : 1.6)) continue;
       if (!Dp.near(w, a, b, 2)) continue;
-      if (!U.chance(same ? (small ? 0.3 : 0.2) : 0.06)) continue;
+      if (!U.chance(Math.min(0.7, (same ? (small ? 0.3 : 0.2) : 0.06) * (w._crowd || 1)))) continue;
       Dp.merge(w, a, b);
       return;
     }

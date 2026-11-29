@@ -148,6 +148,7 @@
     GB.Religion.update(w);
     GB.Migration.monthly(w);
     const alive = w.civs.filter((c) => c.alive);
+    w._crowd = Math.max(1, alive.length / 30);
     for (const civ of alive) {
       if (!civ.alive || !civ.townIds.length) continue;
       GB.Civ.economy(w, civ);

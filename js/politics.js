@@ -168,7 +168,7 @@
     const gov = D.GOVS[civ.govId];
     const star = GB.Civ.capitalStar(w, civ).id;
     GB.Sim.log(w, 'politics', `${old.title} ${old.name} of the ${civ.name} ${cause}.`, { civIds: [civ.id], starId: star, townId: civ.capital, imp: cause.includes('assassinated') || cause.includes('struck') ? 2 : 1 });
-    if (!gov.term && civ.factions.length > 1 && civ.stability < 30 && civ.townIds.length >= 3 && U.chance(0.25)) {
+    if (!gov.term && civ.factions.length > 1 && civ.stability < 30 && civ.townIds.length >= 3 && U.chance(0.25 / (w._crowd || 1))) {
       const rival = P.strongestOpposition(civ);
       if (rival >= 0) {
         GB.Sim.log(w, 'politics', `Succession crisis! The ${civ.factions[rival].name} refuses to recognize the new ${gov.title} of the ${civ.name}.`, { civIds: [civ.id], starId: star, imp: 2 });
@@ -271,7 +271,7 @@
     if (civ.townIds.length >= 4) {
       const cap = w.towns[civ.capital];
       const cand = civ.townIds.map((id) => w.towns[id]).filter((t) => t.ownerId === civ.id && t.id !== civ.capital && t.unrest > 80 && w.tick - t.founded > 300);
-      if (cand.length && U.chance(0.05)) {
+      if (cand.length && U.chance(0.05 / (w._crowd || 1))) {
         const seed = U.maxBy(cand, (t) => t.unrest + (t.planetId !== cap.planetId ? 15 : 0));
         let group;
         if (seed.planetId !== cap.planetId) group = civ.townIds.filter((id) => w.towns[id].planetId === seed.planetId);
@@ -310,7 +310,7 @@
     normalize(civ.factions);
     GB.Sim.log(w, 'politics', `REVOLUTION in the ${civ.name}! The ${f.name} storms the halls of power in ${w.towns[civ.capital].name}.`, { civIds: [civ.id], starId: GB.Civ.capitalStar(w, civ).id, townId: civ.capital, imp: 2 });
     P.changeGov(w, civ, ng, `${civ.leader.name} is proclaimed ${D.GOVS[ng].title}.`, 1);
-    if (civ.townIds.length >= 4 && U.chance(0.3)) P.civilWar(w, civ, oldIdx, 'loyalist');
+    if (civ.townIds.length >= 4 && U.chance(0.3 / (w._crowd || 1))) P.civilWar(w, civ, oldIdx, 'loyalist');
   };
 
   // A position for distance comparisons across planets: star position plus the town's spot on its world.
