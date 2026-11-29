@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 global.window = global;
-const files = ['util', 'names', 'data', 'galaxy', 'species', 'civ', 'politics', 'diplomacy', 'disease', 'fleets', 'sim', 'powers'];
+const files = ['util', 'names', 'data', 'galaxy', 'surface', 'species', 'towns', 'civ', 'politics', 'religion', 'diplomacy', 'disease', 'ground', 'migration', 'espionage', 'fleets', 'cosmos', 'sim', 'powers'];
 for (const f of files) vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'js', f + '.js'), 'utf8'), { filename: f + '.js' });
 const GB = global.GB;
 const years = +(process.argv[2] || 300);
@@ -19,9 +19,9 @@ for (let i = 0; i < years * 12; i++) {
   if ((i + 1) % (12 * 50) === 0) {
     const alive = w.civs.filter((c) => c.alive);
     const pop = alive.reduce((s, c) => s + c.pop, 0);
-    console.log(`--- Year ${GB.Sim.year(w.tick)}: civs ${alive.length}/${w.civs.length}, pop ${GB.U.fmtPop(pop)}, colonized ${w.planets.filter((p) => p.ownerId != null).length}, wars ${w.wars.length}, fleets ${w.fleets.length}, pathogens active ${GB.Disease.activeCount(w)}/${w.pathogens.length}, disease deaths ${GB.U.fmtPop(w.stats.diseaseDeaths)}, war deaths ${GB.U.fmtPop(w.stats.warDeaths)}, assembly ${w.assembly ? w.assembly.members.length : '-'}`);
+    console.log(`--- Year ${GB.Sim.year(w.tick)}: civs ${alive.length}/${w.civs.length}, pop ${GB.U.fmtPop(pop)}, towns ${w.towns.filter((t) => !t.dead).length}, planets ${w.planets.filter((p) => p.townIds.length).length}, armies ${w.armies.length}, migrants ${w.migrants.length}, faiths ${w.religions.filter((r) => r.alive).length}, wars ${w.wars.length}, fleets ${w.fleets.length}, pathogens active ${GB.Disease.activeCount(w)}/${w.pathogens.length}, disease deaths ${GB.U.fmtPop(w.stats.diseaseDeaths)}, war deaths ${GB.U.fmtPop(w.stats.warDeaths)}, assembly ${w.assembly ? w.assembly.members.length : '-'}`);
     for (const c of alive.sort((a, b) => b.pop - a.pop).slice(0, 8)) {
-      console.log(`    ${c.name.padEnd(36)} ${GB.U.fmtPop(c.pop).padStart(7)} worlds ${String(c.planetIds.length).padStart(3)} stab ${c.stability.toFixed(0).padStart(3)} gov ${c.govId.padEnd(11)} tech ${GB.D.TECH_KEYS.map((k) => c.tech[k]).join('')} power ${c.power.toFixed(0)}`);
+      console.log(`    ${c.name.padEnd(36)} ${GB.U.fmtPop(c.pop).padStart(7)} worlds ${String(c.planetIds.length).padStart(3)} towns ${String(c.townIds.length).padStart(3)} stab ${c.stability.toFixed(0).padStart(3)} gov ${c.govId.padEnd(11)} tech ${GB.D.TECH_KEYS.map((k) => c.tech[k]).join('')} power ${c.power.toFixed(0)}`);
     }
   }
 }

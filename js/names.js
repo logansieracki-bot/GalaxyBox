@@ -95,6 +95,7 @@
     const adj = sp.adj;
     if (style === 'rebel') return `${U.pick(['Free', 'New', 'True', 'Restored', 'Reformed', 'Second'])} ${adj} ${noun}`;
     if (style === 'free') return U.chance(0.5) ? `Free State of ${capName}` : `${capName} ${noun}`;
+    if (style === 'city') return U.pick([`${noun} of ${capName}`, `${capName} ${noun}`, `${adjective(capName.split(' ')[0])} ${noun}`]);
     const forms = [
       () => `${adj} ${noun}`,
       () => `${adj} ${noun}`,
@@ -156,5 +157,35 @@
     return `${U.pick(MONSTERS)} "${word(U.pick(w.starLangs), 1, 2)}"`;
   }
 
-  GB.Names = { makeLang, word, starName, adjective, civName, leaderName, pathogenName, engineeredName, factionName, monsterName, cap };
+  const TOWN_SUFFIX = ['Hold', 'Ford', 'Reach', 'Haven', 'Spire', 'Gate', 'Hollow', 'Crossing', 'Point', 'Falls', 'Rock', 'Watch'];
+  function townName(lang, used) {
+    for (let t = 0; t < 20; t++) {
+      let n = word(lang, 1, 2);
+      if (U.chance(0.22)) n += ' ' + U.pick(TOWN_SUFFIX);
+      if (!used || !used.has(n)) { if (used) used.add(n); return n; }
+    }
+    return word(lang, 2, 3);
+  }
+
+  const REL_NOUN = ['Star', 'Void', 'Flame', 'Tide', 'Seed', 'Eye', 'Spiral', 'Silence', 'Dawn', 'Mother', 'Ancestors', 'Sun', 'Deep', 'Storm', 'Lantern'];
+  const REL_ADJ = ['Burning', 'Silent', 'Eternal', 'Hidden', 'Shining', 'Sleeping', 'Golden', 'Endless', 'Seventh', 'First'];
+  function religionName(lang, tenet) {
+    const noun = tenet === 'machine' ? 'Machine' : tenet === 'ancestral' ? 'Ancestors' : U.pick(REL_NOUN);
+    const w2 = word(lang, 1, 2);
+    const forms = [
+      () => `Church of the ${U.pick(REL_ADJ)} ${noun}`,
+      () => `${w2}ist Creed`,
+      () => `${noun} Path`,
+      () => `Order of ${w2}`,
+      () => `Cult of the ${noun}`,
+      () => `Way of the ${U.pick(REL_ADJ)} ${noun}`,
+      () => `Faith of ${w2}`,
+    ];
+    return U.pick(forms)();
+  }
+
+  const RANKS = ['General', 'Marshal', 'Warlord', 'Commander', 'Captain'];
+  function generalName(lang) { return `${U.pick(RANKS)} ${word(lang, 1, 2)}`; }
+
+  GB.Names = { makeLang, word, starName, adjective, civName, leaderName, pathogenName, engineeredName, factionName, monsterName, cap, townName, religionName, generalName };
 })();

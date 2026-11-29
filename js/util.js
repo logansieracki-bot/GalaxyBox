@@ -156,10 +156,46 @@
       t = t < 0 ? 0 : t > 1 ? 1 : t;
       return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
     },
+    hyp: (x, y) => Math.sqrt(x * x + y * y),
     ideoDist(a, b) {
       let s = 0;
       for (let i = 0; i < 5; i++) s += (a[i] - b[i]) * (a[i] - b[i]);
       return Math.sqrt(s);
+    },
+    // Deterministic hash noise (does not touch the world RNG), for terrain and visuals.
+    hash2(ix, iy, seed) {
+      let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041)) | 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      h ^= h >>> 16;
+      return (h >>> 0) / 4294967296;
+    },
+    vnoise(x, y, seed) {
+      const ix = Math.floor(x), iy = Math.floor(y);
+      const fx = x - ix, fy = y - iy;
+      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+      const a = U.hash2(ix, iy, seed), b = U.hash2(ix + 1, iy, seed);
+      const c = U.hash2(ix, iy + 1, seed), d = U.hash2(ix + 1, iy + 1, seed);
+      return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+    },
+    fbm(x, y, seed, oct = 5) {
+      let s = 0, amp = 0.5, f = 1, norm = 0;
+      for (let i = 0; i < oct; i++) {
+        s += amp * U.vnoise(x * f, y * f, seed + i * 101);
+        norm += amp;
+        amp *= 0.5;
+        f *= 2.03;
+      }
+      return s / norm;
+    },
+    // Independent seeded generator for local procedural content.
+    rng(seed) {
+      let s = seed | 0;
+      return () => {
+        s = (s + 0x6d2b79f5) | 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
     },
     esc(s) {
       return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

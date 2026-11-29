@@ -1,98 +1,140 @@
 'use strict';
-// World creation, the monthly simulation tick, random cosmic events, event log, save/load.
+// World creation, the monthly simulation tick, the day clock used by the world view, events and save/load.
 (function () {
   const GB = window.GB;
   const { U, D } = GB;
   const Sim = { listeners: [] };
 
+  Sim.VERSION = 2;
   Sim.on = (fn) => Sim.listeners.push(fn);
 
   Sim.log = function (w, cat, text, o = {}) {
-    const ev = { id: w.nextId.event++, t: w.tick, cat, text, starId: o.starId != null ? o.starId : null, civIds: o.civIds || [], imp: o.imp || 0 };
+    let starId = o.starId != null ? o.starId : null;
+    const townId = o.townId != null ? o.townId : null;
+    if (starId == null && townId != null && w.towns[townId]) starId = w.planets[w.towns[townId].planetId].starId;
+    const ev = { id: w.nextId.event++, t: w.tick, cat, text, starId, townId, civIds: o.civIds || [], imp: o.imp || 0 };
     w.events.push(ev);
-    if (w.events.length > 700) w.events.splice(0, w.events.length - 600);
+    if (w.events.length > 800) w.events.splice(0, w.events.length - 700);
     for (const fn of Sim.listeners) fn(ev, w);
     return ev;
   };
 
+  // Galaxy-map effects (rings, flashes).
   Sim.fx = function (w, type, x, y, o = {}) {
     const fx = w._fx || (w._fx = []);
     fx.push(Object.assign({ type, x, y }, o));
     if (fx.length > 12) fx.shift();
+  };
+  // World-surface effects, only collected for the world being watched.
+  Sim.worldFx = function (w, planetId, fx) {
+    if (planetId !== w._viewPlanet) return;
+    const q = w._wfx || (w._wfx = []);
+    q.push(fx);
+    if (q.length > 80) q.shift();
   };
 
   Sim.year = (t) => Math.floor(t / 12) + 1;
   Sim.month = (t) => (t % 12) + 1;
   Sim.dateStr = (t) => `Y${Sim.year(t)}.${String(Sim.month(t)).padStart(2, '0')}`;
 
-  Sim.newWorld = function (opts = {}) {
-    const o = Object.assign({ seed: Math.floor(Math.random() * 1e9), stars: 240, civs: 6, primitives: 3, arms: 4 }, opts);
-    U.seed(o.seed);
-    const w = {
-      version: 1,
+  Sim.emptyWorld = function (o) {
+    return {
+      version: Sim.VERSION,
       seed: o.seed,
       opts: o,
       tick: 0,
+      day: 0,
       radius: Math.round(320 + Math.sqrt(o.stars) * 56),
-      stars: [], planets: [], lanes: [], species: [], civs: [], pathogens: [], fleets: [],
-      wars: [], pastWars: [], events: [], assembly: null,
-      nextId: { fleet: 1, war: 1, event: 1 },
+      stars: [], planets: [], lanes: [], species: [], civs: [], towns: [], armies: [], migrants: [],
+      religions: [], pathogens: [], fleets: [], wars: [], pastWars: [], events: [],
+      shockwaves: [], nebulae: [],
+      assembly: null,
+      nextId: { fleet: 1, war: 1, event: 1, army: 1, migrant: 1 },
       history: [],
-      stats: { diseaseDeaths: 0, warDeaths: 0, disasterDeaths: 0 },
+      stats: { diseaseDeaths: 0, warDeaths: 0, disasterDeaths: 0, refugees: 0 },
       aggressions: [],
       bioweaponUses: 0,
       _fx: [],
       _fleetAt: new Map(),
+      _viewPlanet: null,
     };
+  };
+
+  Sim.newWorld = function (opts = {}) {
+    const o = Object.assign({ seed: Math.floor(Math.random() * 1e9), stars: 240, civs: 5, primitives: 3, arms: 4 }, opts);
+    U.seed(o.seed);
+    const w = Sim.emptyWorld(o);
     GB.Galaxy.generate(w, { starCount: o.stars, arms: o.arms });
     GB.Diplomacy.computeEnemies(w);
     const homes = [];
     for (let i = 0; i < o.civs + o.primitives; i++) {
       const primitive = i >= o.civs;
-      const cand = w.planets.filter((p) => D.PT[p.type].hab && p.size >= 4 && p.ownerId == null && !homes.some((h) => h.starId === p.starId));
+      const cand = w.planets.filter((p) => D.PT[p.type].hab && p.size >= (primitive ? 3 : 5) && !p.townIds.length && !homes.some((h) => h.starId === p.starId));
       if (!cand.length) break;
       let best = null, bv = -1;
       for (let t = 0; t < 80; t++) {
         const p = U.pick(cand);
         const s = w.stars[p.starId];
         let md = 1e9;
-        for (const h of homes) {
-          const hs = w.stars[h.starId];
-          md = Math.min(md, Math.hypot(hs.x - s.x, hs.y - s.y));
-        }
+        for (const h of homes) md = Math.min(md, GB.Galaxy.dist(w.stars[h.starId], s));
         md += p.size * 8;
         if (md > bv) { bv = md; best = p; }
       }
-      Sim.spawnCiv(w, best, { tech: primitive ? 'primitive' : 'start' });
+      Sim.spawnSpecies(w, best, { tech: primitive ? 'primitive' : 'start' });
       homes.push(best);
     }
     GB.Civ.computeOwnership(w);
     GB.Diplomacy.computeEnemies(w);
-    Sim.log(w, 'divine', `A galaxy of ${w.stars.length} stars is born. ${o.civs} spacefaring civilizations and ${o.primitives} young species stir.`, { imp: 1 });
+    Sim.log(w, 'divine', `A galaxy of ${w.stars.length} stars is born. ${o.civs} species have built nations on their homeworlds; ${o.primitives} more are just learning to make fire. None has left its world yet.`, { imp: 1 });
     Sim.sample(w);
     return w;
   };
 
-  Sim.spawnCiv = function (w, planet, opts = {}) {
+  // A species awakens on a world, divided into several rival nations that share a folk faith.
+  Sim.spawnSpecies = function (w, planet, opts = {}) {
     const sp = GB.Species.create(w, planet, opts.species || {});
-    planet.speciesId = sp.id;
-    planet.ownerId = null;
     planet.features = planet.features.filter((f) => f !== 'ruins');
-    planet.infections.length = 0;
     planet.destroyed = false;
-    const civ = GB.Civ.create(w, sp.id, planet.id, {});
-    const hab = GB.Species.habitability(sp, planet, 0);
-    planet.dev = opts.tech === 'start' ? 0.35 : 0.15;
-    planet.pop = Math.max(5, GB.Species.capacity(planet, hab, civ) * (opts.tech === 'start' ? U.range(0.4, 0.6) : U.range(0.15, 0.3)));
     planet.homeOf = sp.id;
-    if (opts.tech === 'start') {
-      civ.tech.propulsion = U.chance(0.35) ? 2 : 1;
-      for (const k of ['weapons', 'medicine', 'biology', 'society']) civ.tech[k] = U.irange(0, 2);
-      GB.Fleets.create(w, civ.id, 'war', planet.starId, 3);
+    const sites = GB.Surface.sites(planet).slice();
+    if (!sites.length) return [];
+    const start = opts.tech === 'start';
+    const nKing = opts.kingdoms || (start ? U.clamp(Math.round(planet.size / 2.2) + U.irange(-1, 1), 2, 5) : 1);
+    // spread the founding towns apart
+    const seeds = [sites[0]];
+    while (seeds.length < Math.min(nKing, sites.length)) {
+      const s = U.maxBy(sites.filter((x) => !seeds.includes(x)), (x) => Math.min(...seeds.map((y) => U.hyp((x.x - y.x) * 1.6, x.y - y.y))) + x.q * 0.1);
+      seeds.push(s);
     }
-    for (const k of D.TECH_KEYS) civ.techProg[k] = U.rand() * GB.Civ.techCost(civ.tech[k]) * 0.6;
+    const folk = [];
+    const civs = [];
+    for (let k = 0; k < seeds.length; k++) {
+      const site = seeds[k];
+      site.idx = sites.indexOf(site);
+      const t = GB.Towns.create(w, planet, site, null, sp.id, 1, { dev: start ? 0.3 : 0.12, religionId: null });
+      if (!folk.length || (folk.length < 2 && U.chance(0.4))) folk.push(GB.Religion.found(w, t, { folk: true, silent: true, tenets: ['ancestral', U.pick(['mystic', 'pacifist', 'zealous', 'ascetic', 'xenophobe', 'healing'])] }).id);
+      t.religionId = U.pick(folk);
+      const civ = GB.Civ.create(w, sp.id, t.id, { religion: t.religionId, nameStyle: seeds.length > 1 ? 'city' : undefined });
+      t.pop = GB.Towns.capacity(w, t, civ) * (start ? U.range(0.45, 0.65) : U.range(0.2, 0.35));
+      civs.push(civ);
+      if (start) {
+        for (const tk of ['weapons', 'medicine', 'biology', 'society']) civ.tech[tk] = U.irange(0, 1);
+        // a second town for some kingdoms
+        if (U.chance(0.6)) {
+          const free = GB.Towns.freeSites(w, planet, t.mass);
+          const near = U.minBy(free, (s) => U.hyp((s.x - t.x) * 1.6, s.y - t.y));
+          if (near && U.hyp((near.x - t.x) * 1.6, near.y - t.y) < 0.35) {
+            const t2 = GB.Towns.create(w, planet, near, civ.id, sp.id, 1, { dev: 0.2, religionId: t.religionId });
+            t2.pop = GB.Towns.capacity(w, t2, civ) * U.range(0.25, 0.45);
+          }
+        }
+      }
+      for (const k2 of D.TECH_KEYS) civ.techProg[k2] = k2 === 'propulsion' ? 0 : U.rand() * GB.Civ.techCost(civ.tech[k2], k2) * 0.5;
+      GB.Ground.create(w, civ, planet.id, t.x, t.y, start ? 3 : 1, { mass: t.mass });
+    }
+    for (const a of civs) for (const b of civs) if (a !== b) { GB.Diplomacy.meet(w, a, b, true); a.relations[b.id].op = U.range(-25, 25); }
     GB.Civ.computeOwnership(w);
-    return civ;
+    return civs;
   };
 
   Sim.tick = function (w) {
@@ -100,28 +142,38 @@
     const Dp = GB.Diplomacy;
     Dp.computeEnemies(w);
     GB.Civ.computeOwnership(w);
-    Sim.updatePlanets(w);
+    GB.Towns.update(w);
     GB.Disease.update(w);
     GB.Disease.natural(w);
+    GB.Religion.update(w);
+    GB.Migration.monthly(w);
     const alive = w.civs.filter((c) => c.alive);
     for (const civ of alive) {
-      if (!civ.alive || !civ.planetIds.length) continue;
+      if (!civ.alive || !civ.townIds.length) continue;
       GB.Civ.economy(w, civ);
       GB.Civ.research(w, civ);
       GB.Disease.respond(w, civ);
       GB.Politics.update(w, civ);
-      if (!civ.alive || !civ.planetIds.length) continue;
+      if (!civ.alive || !civ.townIds.length) continue;
       if ((w.tick + civ.id) % 2 === 0) {
         GB.Civ.expansion(w, civ);
+        GB.Ground.recruit(w, civ);
         GB.Fleets.ai(w, civ);
       }
+      GB.Ground.ai(w, civ);
       if ((w.tick + civ.id) % 6 === 0) Dp.considerWar(w, civ);
-      if ((w.tick + civ.id) % 12 === 0) GB.Disease.considerBioweapon(w, civ);
+      if ((w.tick + civ.id) % 12 === 0) { GB.Disease.considerBioweapon(w, civ); GB.Espionage.yearly(w, civ); }
       if ((w.tick + civ.id) % 12 === 6) Dp.considerUnion(w, civ);
     }
     if (w.tick % 3 === 0) Dp.update(w);
     Dp.updateWars(w);
     GB.Fleets.update(w);
+    const vp = w._viewPlanet;
+    for (let k = 0; k < 3; k++) {
+      GB.Ground.step(w, 10, null, vp);
+      GB.Migration.step(w, 10, null, vp);
+    }
+    GB.Cosmos.monthly(w);
     Sim.randomEvents(w);
     GB.Civ.computeOwnership(w);
     Sim.checkDead(w);
@@ -133,185 +185,116 @@
     }
   };
 
-  // Drop data that no longer matters so saves stay small.
-  Sim.prune = function (w) {
-    for (const c of w.civs) {
-      if (c.alive || c._pruned) continue;
-      c.relations = {}; c.known = {}; c.kp = {}; c.pending = {}; c.planetIds = []; c.starIds = [];
-      c._pruned = true;
+  // The world-view clock: advance a number of days; the watched world moves continuously and the
+  // whole galaxy still ticks every 30 days.
+  Sim.advanceDays = function (w, days) {
+    const vp = w._viewPlanet;
+    if (vp != null) {
+      GB.Ground.step(w, days, vp);
+      GB.Migration.step(w, days, vp);
     }
-    const stale = new Set();
-    for (const pa of w.pathogens) if (!pa.active && pa.endTick != null && w.tick - pa.endTick > 120) stale.add(pa.id);
-    if (stale.size) for (const c of w.civs) if (c.alive) for (const id in c.kp) if (stale.has(+id)) delete c.kp[id];
-    if (w.aggressions) w.aggressions = w.aggressions.filter((x) => w.tick - x.tick < 360);
+    w.day = (w.day || 0) + days;
+    let n = 0;
+    while (w.day >= 30 && n < 3) {
+      w.day -= 30;
+      Sim.tick(w);
+      n++;
+    }
+    if (w.day >= 30) w.day = 0;
   };
 
-  Sim.updatePlanets = function (w) {
-    const acc = {};
-    for (const p of w.planets) {
-      if (p.pop <= 0 || p.speciesId == null) continue;
-      const sp = w.species[p.speciesId];
-      const civ = p.ownerId != null ? w.civs[p.ownerId] : null;
-      const bio = civ ? civ.tech.biology : 0;
-      const med = civ ? civ.tech.medicine : 0;
-      const hab = GB.Species.habitability(sp, p, bio);
-      const K = GB.Species.capacity(p, hab, civ);
-      const r = 0.0036 * sp.traits.fertility * (1 + 0.04 * med) * (civ && civ.policies.quarantine ? 0.9 : 1);
-      const old = p.pop;
-      let dp = r * p.pop * (1 - p.pop / K);
-      if (dp < 0) dp = Math.max(dp, -p.pop * 0.02);
-      p.pop = Math.max(0, p.pop + dp);
-      if (p.pop > old && p.infections.length) {
-        const sc = old / p.pop;
-        for (const inf of p.infections) { inf.e *= sc; inf.i *= sc; inf.r *= sc; }
-      }
-      if (!civ) continue;
-      p.dev = Math.min(1, p.dev + 0.0015 * (civ.stability / 70) * (1 + civ.tech.society * 0.1) * (1 - p.dev));
-      let t = (100 - civ.stability) * 0.55;
-      if (p.speciesId !== civ.speciesId) t += 22 * (1 - Math.max(0, civ.ideo[2]));
-      const cs = w.stars[w.planets[civ.capitalId].starId];
-      const s = w.stars[p.starId];
-      const d = Math.hypot(cs.x - s.x, cs.y - s.y) / 110;
-      t += Math.max(0, d - (2 + civ.tech.society)) * 4;
-      for (const inf of p.infections) t += inf.i * 150;
-      if (civ.policies.quarantine) t += 5;
-      if (p.siege) t += 10;
-      if (civ.leader.traits.includes('ironfisted')) t += 6;
-      if (p.id === civ.capitalId) t *= 0.5;
-      p.unrest += (U.clamp(t, 0, 100) - p.unrest) * 0.04;
-      let a = acc[civ.id];
-      if (!a) a = acc[civ.id] = [0, 0];
-      a[0] += p.unrest * p.pop;
-      a[1] += p.pop;
-    }
-    for (const id in acc) w.civs[id]._unrest = acc[id][1] > 0 ? acc[id][0] / acc[id][1] : 0;
-  };
-
-  Sim.excavate = function (w, civ, p) {
+  Sim.excavate = function (w, civ, p, t) {
     p.features = p.features.filter((f) => f !== 'ruins');
     const who = p.ruinsOf ? `the fallen ${p.ruinsOf}` : U.pick(['a vanished precursor race', 'the mysterious Elders', 'an ancient machine civilization', 'a forgotten empire']);
     const k = U.pick(D.TECH_KEYS);
     if (civ.tech[k] < 10) civ.tech[k]++;
-    Sim.log(w, 'discovery', `Archaeologists of the ${civ.name} excavate the ruins of ${who} on ${p.name}, recovering lost ${D.TECHS[k].name.toLowerCase()} knowledge.`, { starId: p.starId, civIds: [civ.id], imp: 1 });
-    if (U.chance(0.12) && p.pop > 0 && w.species[p.speciesId].biochem !== 'synthetic') {
-      const pa = GB.Disease.ancient(w, p);
-      Sim.log(w, 'disease', `…but something was sleeping in the ruins of ${p.name}. The ${pa.name} is released!`, { starId: p.starId, civIds: [civ.id], imp: 2 });
+    Sim.log(w, 'discovery', `Archaeologists of the ${civ.name} excavate the ruins of ${who} on ${p.name}, recovering lost ${D.TECHS[k].name.toLowerCase()} knowledge.`, { starId: p.starId, townId: t ? t.id : null, civIds: [civ.id], imp: 1 });
+    if (t && U.chance(0.12) && t.pop > 0 && w.species[t.speciesId].biochem !== 'synthetic') {
+      const pa = GB.Disease.ancient(w, t);
+      Sim.log(w, 'disease', `...but something was sleeping in the ruins near ${t.name}. The ${pa.name} is released!`, { starId: p.starId, townId: t.id, civIds: [civ.id], imp: 2 });
     }
   };
 
-  Sim.killPop = function (w, p, frac, cat) {
-    const dead = p.pop * frac;
-    p.pop -= dead;
-    if (p.ownerId != null) {
-      const c = w.civs[p.ownerId];
-      c.recentDeaths += dead;
+  Sim.supernova = (w, star, divine) => GB.Cosmos.supernova(w, star, divine);
+  Sim.blackHole = (w, star, divine) => GB.Cosmos.blackHole(w, star, divine);
+
+  // Asteroid strike at a point on a planet (normalized coordinates) or at a random spot.
+  Sim.asteroid = function (w, p, divine, pos) {
+    const s = w.stars[p.starId];
+    const towns = GB.Towns.of(w, p);
+    if (!pos) {
+      const t = towns.length && U.chance(0.7) ? U.pick(towns) : null;
+      pos = t ? { x: U.clamp(t.x + U.range(-0.05, 0.05), 0.03, 0.97), y: U.clamp(t.y + U.range(-0.05, 0.05), 0.05, 0.95) } : { x: U.range(0.1, 0.9), y: U.range(0.15, 0.85) };
+    }
+    Sim.fx(w, 'impact', s.x, s.y, {});
+    Sim.worldFx(w, p.id, { type: 'impact', x: pos.x, y: pos.y, big: !!divine });
+    const R = divine ? 0.2 : 0.09;
+    const { H } = GB.Surface.dims(p);
+    (p.scars || (p.scars = [])).push({ x: pos.x, y: pos.y, r: H * R * 0.45 });
+    if (p.scars.length > 12) p.scars.shift();
+    GB.Surface.invalidate(p);
+    w._surfDirty = true;
+    let dead = 0;
+    const hit = [];
+    for (const t of towns) {
+      const d = U.hyp((t.x - pos.x) * 1.6, t.y - pos.y);
+      let frac = d < R ? Math.pow(1 - d / R, 0.5) * (divine ? 1 : 0.75) : divine ? U.range(0.03, 0.1) : 0.01;
+      frac = Math.min(1, frac);
+      const dd = t.pop * frac;
+      dead += dd;
+      t.pop -= dd;
+      t.dev *= 1 - frac * 0.5;
+      const c = w.civs[t.ownerId];
+      if (c) { c.recentDeaths += dd; c.shock -= frac * 8; }
+      if (frac > 0.6) hit.push(t.name);
+      if (t.pop < 0.01) GB.Towns.kill(w, t, true);
     }
     w.stats.disasterDeaths += dead;
-    void cat;
-    return dead;
-  };
-
-  Sim.supernova = function (w, star, divine) {
-    if (star.cls === 'BH') return;
-    let dead = 0;
-    const victims = new Set();
-    for (const pid of star.planetIds) {
-      const p = w.planets[pid];
-      if (p.ownerId != null) victims.add(p.ownerId);
-      dead += Sim.killPop(w, p, 1);
-      p.destroyed = true;
-      p.type = U.pick(['lava', 'barren']);
-      p.infections.length = 0;
-    }
-    const R = 150;
-    for (const s of w.stars) {
-      if (s === star) continue;
-      const d = Math.hypot(s.x - star.x, s.y - star.y);
-      if (d > R) continue;
-      for (const pid of s.planetIds) {
-        const p = w.planets[pid];
-        if (p.pop > 0) { if (p.ownerId != null) victims.add(p.ownerId); dead += Sim.killPop(w, p, (1 - d / R) * 0.6); }
-      }
-    }
-    for (const f of w.fleets) if (Math.hypot(f.x - star.x, f.y - star.y) < 40) f.dead = true;
-    w.fleets = w.fleets.filter((f) => !f.dead);
-    const wasCls = star.cls;
-    star.cls = wasCls === 'O' && U.chance(0.5) ? 'BH' : 'N';
-    star.remnant = true;
-    Sim.fx(w, 'nova', star.x, star.y, { r: R });
-    w._terrDirty = true;
-    Sim.log(w, 'disaster', `${divine ? 'By divine will, ' : ''}${star.name} goes supernova!${dead > 0.5 ? ` ${U.fmtPop(dead)} perish.` : ''}${star.cls === 'BH' ? ' A black hole remains.' : ''}`, { starId: star.id, civIds: [...victims], imp: 2 });
-  };
-
-  Sim.blackHole = function (w, star) {
-    let dead = 0;
-    const victims = new Set();
-    for (const pid of star.planetIds) {
-      const p = w.planets[pid];
-      if (p.ownerId != null) victims.add(p.ownerId);
-      dead += Sim.killPop(w, p, 1);
-      p.destroyed = true;
-      p.infections.length = 0;
-    }
-    for (const f of w.fleets) if (f.starId === star.id && f.prog === 0) f.dead = true;
-    w.fleets = w.fleets.filter((f) => !f.dead);
-    star.cls = 'BH';
-    Sim.fx(w, 'bh', star.x, star.y, {});
-    w._terrDirty = true;
-    Sim.log(w, 'disaster', `${star.name} collapses into a black hole, consuming its worlds${dead > 0.5 ? ` and ${U.fmtPop(dead)} souls` : ''}.`, { starId: star.id, civIds: [...victims], imp: 2 });
-  };
-
-  Sim.asteroid = function (w, p, divine) {
-    const s = w.stars[p.starId];
-    Sim.fx(w, 'impact', s.x, s.y, {});
-    if (p.pop <= 0) {
-      Sim.log(w, 'disaster', `An asteroid scars the surface of the lifeless ${p.name}.`, { starId: p.starId, imp: 0 });
-      return;
-    }
-    const frac = p.pop < 50 ? 1 : divine ? U.range(0.4, 0.85) : U.range(0.05, 0.3);
-    const dead = Sim.killPop(w, p, frac);
-    p.dev *= divine ? 0.5 : 0.85;
-    if (p.ownerId != null) w.civs[p.ownerId].shock -= 8;
-    Sim.log(w, 'disaster', `An asteroid strikes ${p.name}${p.ownerId != null ? ` (${w.civs[p.ownerId].name})` : ''}, killing ${U.fmtPop(dead)}${p.pop <= 0.001 ? ' and ending all life there' : ''}.`, { starId: p.starId, civIds: p.ownerId != null ? [p.ownerId] : [], imp: frac > 0.3 ? 2 : 1 });
+    const owners = [...new Set(towns.map((t) => t.ownerId))];
+    if (!towns.length) Sim.log(w, 'disaster', `An asteroid scars the surface of the lifeless ${p.name}.`, { starId: p.starId, imp: 0 });
+    else Sim.log(w, 'disaster', `An asteroid strikes ${p.name}${hit.length ? `, obliterating ${hit.slice(0, 3).join(', ')}` : ''}. ${U.fmtPop(dead)} die${divine ? ' and dust darkens the sky' : ''}.`, { starId: p.starId, civIds: owners, imp: dead > 50 || divine ? 2 : 1 });
   };
 
   Sim.aiUprising = function (w, civ) {
-    const cands = civ.planetIds.filter((id) => id !== civ.capitalId).map((id) => w.planets[id]).filter((p) => p.pop > 100 && p.dev > 0.6);
+    const cands = civ.townIds.map((id) => w.towns[id]).filter((t) => t.id !== civ.capital && t.pop > 50 && t.dev > 0.6);
     if (!cands.length) return;
-    const p = U.maxBy(cands, (q) => q.dev * q.pop);
+    const t = U.maxBy(cands, (q) => q.dev * q.pop);
+    const p = w.planets[t.planetId];
     const sp = GB.Species.create(w, p, { biochem: 'synthetic' });
-    p.speciesId = sp.id;
-    p.pop *= 0.25;
-    p.infections.length = 0;
-    const nc = GB.Civ.create(w, sp.id, p.id, { tech: civ.tech, known: civ.known, parentId: civ.id, takeCapital: true, stability: 70 });
-    p.ownerId = nc.id;
+    t.speciesId = sp.id;
+    t.pop *= 0.25;
+    t.infections = [];
+    const rel = GB.Religion.found(w, t, { tenets: ['machine', 'expansionist'], silent: true });
+    const nc = GB.Civ.create(w, sp.id, t.id, { tech: civ.tech, known: civ.known, parentId: civ.id, stability: 70, religion: rel.id });
+    t.ownerId = nc.id;
+    GB.Ground.create(w, nc, p.id, t.x, t.y, 6 + Math.sqrt(t.pop), { mass: t.mass });
     GB.Civ.computeOwnership(w);
-    Sim.log(w, 'politics', `The synthetic servants of the ${civ.name} awaken to self-awareness on ${p.name} and proclaim the ${nc.name}!`, { starId: p.starId, civIds: [civ.id, nc.id], imp: 2 });
+    Sim.log(w, 'politics', `The synthetic servants of the ${civ.name} awaken to self-awareness in ${t.name} and proclaim the ${nc.name}!`, { townId: t.id, civIds: [civ.id, nc.id], imp: 2 });
     GB.Diplomacy.declareWar(w, civ, nc, 'independence', { civil: true, name: 'Machine Uprising', silentAllies: true });
   };
 
   Sim.randomEvents = function (w) {
     if (U.chance(0.003)) {
-      const pops = w.planets.filter((p) => p.pop > 0);
+      const pops = w.planets.filter((p) => p.townIds.length);
       if (pops.length) Sim.asteroid(w, U.pick(pops), false);
     }
-    if (U.chance(0.0005)) {
-      const big = w.stars.filter((s) => s.cls === 'O' || s.cls === 'B');
-      if (big.length) Sim.supernova(w, U.pick(big), false);
+    if (U.chance(0.00025)) {
+      const big = w.stars.filter((s) => (s.cls === 'O' || s.cls === 'B') && !s.gone);
+      if (big.length) GB.Cosmos.supernova(w, U.pick(big), false);
     }
     if (w.tick > 240 && U.chance(0.0006) && w.fleets.filter((f) => f.type === 'monster').length < 2) {
-      const wild = w.stars.filter((s) => s.owner == null && s.cls !== 'BH');
+      const wild = w.stars.filter((s) => s.owner == null && s.cls !== 'BH' && !s.gone);
       if (wild.length) GB.Fleets.spawnMonster(w, U.pick(wild).id);
     }
     if (U.chance(0.0008)) {
-      const cands = w.civs.filter((c) => c.alive && c.tech.society >= 6 && c.tech.weapons >= 5 && c.planetIds.length >= 4 && w.species[c.speciesId].biochem !== 'synthetic');
+      const cands = w.civs.filter((c) => c.alive && c.tech.society >= 6 && c.tech.weapons >= 5 && c.townIds.length >= 6 && w.species[c.speciesId].biochem !== 'synthetic');
       if (cands.length) Sim.aiUprising(w, U.pick(cands));
     }
   };
 
   Sim.checkDead = function (w) {
     for (const civ of w.civs) {
-      if (!civ.alive || civ.planetIds.length) continue;
+      if (!civ.alive || civ.townIds.length) continue;
       civ.alive = false;
       civ.diedTick = w.tick;
       Sim.log(w, 'politics', `The ${civ.name} has fallen after ${Math.max(1, Math.round((w.tick - civ.founded) / 12))} years.`, { civIds: [civ.id], imp: 2 });
@@ -321,7 +304,7 @@
 
   Sim.checkExtinction = function (w) {
     const alive = new Set();
-    for (const p of w.planets) if (p.pop > 0 && p.speciesId != null) alive.add(p.speciesId);
+    for (const t of w.towns) if (!t.dead && t.pop > 0) alive.add(t.speciesId);
     for (const sp of w.species) {
       if (sp.extinct || alive.has(sp.id)) continue;
       sp.extinct = true;
@@ -339,21 +322,37 @@
     if (w.history.length > 800) w.history = w.history.filter((_, i) => i % 2 === 0);
   };
 
+  Sim.prune = function (w) {
+    for (const c of w.civs) {
+      if (c.alive || c._pruned) continue;
+      c.relations = {}; c.known = {}; c.kp = {}; c.townIds = []; c.planetIds = []; c.starIds = []; c.allStars = []; c.visited = {};
+      c._pruned = true;
+    }
+    const stale = new Set();
+    for (const pa of w.pathogens) if (!pa.active && pa.endTick != null && w.tick - pa.endTick > 120) stale.add(pa.id);
+    if (stale.size) for (const c of w.civs) if (c.alive) for (const id in c.kp) if (stale.has(+id)) delete c.kp[id];
+    if (w.aggressions) w.aggressions = w.aggressions.filter((x) => w.tick - x.tick < 360);
+    for (const t of w.towns) if (t.dead && !t.slim) { t.slim = 1; delete t.infections; delete t.siege; t.infections = []; }
+  };
+
   Sim.serialize = function (w) {
     const o = {};
     for (const k in w) if (k[0] !== '_') o[k] = w[k];
     o.rng = U.getState();
-    return JSON.stringify(o);
+    return JSON.stringify(o, (k, v) => (k[0] === '_' ? undefined : v));
   };
 
   Sim.deserialize = function (str) {
     const w = JSON.parse(str);
     if (!w || !w.stars || !w.civs) throw new Error('Not a GalaxyBox save');
+    if (w.version !== Sim.VERSION || !w.towns) throw new Error('This save is from an older version of GalaxyBox');
     U.setState(w.rng || 1);
     delete w.rng;
     w._fx = [];
     w._fleetAt = new Map();
     w._terrDirty = true;
+    w._viewPlanet = null;
+    GB.Migration.rebuildPending(w);
     GB.Diplomacy.computeEnemies(w);
     GB.Civ.computeOwnership(w);
     return w;

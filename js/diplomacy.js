@@ -1,5 +1,5 @@
 'use strict';
-// Diplomacy: contact, opinions, treaties, wars and the Galactic Assembly.
+// Diplomacy: contact, opinions, treaties, wars, peaceful unions and the Galactic Assembly.
 (function () {
   const GB = window.GB;
   const { U, D } = GB;
@@ -24,9 +24,7 @@
     GB.Sim.log(w, 'diplomacy', alienNew
       ? `First contact! The ${a.name} encounters an alien species: the ${sb.name} of the ${b.name}.`
       : `The ${a.name} establishes contact with the ${b.name}.`, { civIds: [a.id, b.id], starId: GB.Civ.capitalStar(w, b).id, imp: alienNew ? 2 : young ? 0 : 1 });
-    if (alienNew) {
-      for (const x of [a, b]) GB.Politics.pushFaction(x, 2, x.culture[2] >= 0 ? 1 : -1, 0.15);
-    }
+    if (alienNew) for (const x of [a, b]) GB.Politics.pushFaction(x, 2, x.culture[2] >= 0 ? 1 : -1, 0.15);
   };
 
   Dp.computeEnemies = function (w) {
@@ -43,6 +41,17 @@
   };
 
   Dp.atWar = (w, a, b) => !!(w._enemies[a] && w._enemies[a].has(b));
+
+  Dp.sharesPlanet = function (a, b) {
+    if (!a._planetSet || !b._planetSet) return false;
+    for (const p of b.planetIds) if (a._planetSet.has(p)) return true;
+    return false;
+  };
+  Dp.sharesStar = function (a, b) {
+    const s = new Set(a.allStars);
+    for (const x of b.allStars) if (s.has(x)) return true;
+    return false;
+  };
 
   Dp.tradePartners = function (w, civ) {
     const res = [];
@@ -66,28 +75,45 @@
     for (const civ of w.civs) {
       if (!civ.alive) continue;
       for (const sid in civ.known) {
-        const o = w.stars[sid].owner;
-        if (o != null && o !== civ.id && !civ.relations[o] && w.civs[o].alive) Dp.meet(w, civ, w.civs[o]);
+        for (const pid of w.stars[sid].planetIds) {
+          const p = w.planets[pid];
+          if (!p.owners) continue;
+          for (const o of p.owners) if (o !== civ.id && !civ.relations[o] && w.civs[o].alive) Dp.meet(w, civ, w.civs[o]);
+        }
       }
     }
   };
 
-  // Number of b's systems that border a's territory (capped). Uses a cached adjacency set.
   function adjSet(w, a) {
     if (a._adjT === w.tick && a._adj) return a._adj;
     const s = new Set();
-    for (const sid of a.starIds) for (const l of w.stars[sid].lanes) s.add(l);
+    for (const sid of a.allStars) for (const l of w.stars[sid].lanes) s.add(l);
     a._adj = s;
     a._adjT = w.tick;
     return s;
   }
+  // Border tension: shared worlds count heavily, then neighbouring systems.
   function friction(w, a, b) {
-    const adj = adjSet(w, a);
     let n = 0;
-    for (const sid of b.starIds) if (adj.has(sid) && ++n >= 6) break;
-    return n;
+    for (const pid of b.planetIds) if (a._planetSet && a._planetSet.has(pid)) n += 3;
+    const adj = adjSet(w, a);
+    for (const sid of b.allStars) if (adj.has(sid) && ++n >= 8) break;
+    return Math.min(8, n);
   }
   Dp.friction = friction;
+
+  // Can a reach b with an army or fleet?
+  Dp.canFight = function (w, a, b) {
+    if (Dp.sharesPlanet(a, b)) return true;
+    if (a.tech.propulsion >= 1 && Dp.sharesStar(a, b)) return true;
+    const range = GB.Civ.range(a);
+    if (range <= 0) return false;
+    for (const s of b.allStars) {
+      const bs = w.stars[s];
+      for (const o of a.allStars) if (GB.Galaxy.dist(bs, w.stars[o]) <= range) return true;
+    }
+    return false;
+  };
 
   Dp.update = function (w) {
     Dp.contacts(w);
@@ -103,14 +129,16 @@
         t += a.ideo[2] * 22;
         if (a.speciesId === b.speciesId) t += 12;
         else t -= Math.max(0, -a.ideo[2]) * 18;
-        const fr = friction(w, a, b);
-        t -= fr * 4 * (1 + Math.max(0, a.ideo[3]));
+        if (a.stateReligion != null && b.stateReligion != null) {
+          if (a.stateReligion === b.stateReligion) t += 10;
+          else t -= Math.max(0, a.ideo[4]) * 16;
+        }
+        t -= friction(w, a, b) * 4 * (1 + Math.max(0, a.ideo[3]));
         if (r.trade) t += 10;
         if (r.nap) t += 8;
         if (r.ally) t += 22;
         t -= r.griev + r.blame;
-        const war = Dp.atWar(w, a.id, b.id);
-        if (war) t -= 50;
+        if (Dp.atWar(w, a.id, b.id)) t -= 50;
         for (const e of w._enemies[a.id] || []) if (w._enemies[b.id] && w._enemies[b.id].has(e)) { t += 20; break; }
         t += L.diplo;
         if (A && A.sanctions[b.id] > w.tick && A.members.includes(a.id)) t -= 15;
@@ -119,7 +147,6 @@
         r.blame *= 0.97;
       }
     }
-    // treaties, evaluated once per pair
     for (const a of w.civs) {
       if (!a.alive) continue;
       for (const id in a.relations) {
@@ -129,7 +156,8 @@
         if (!rb) continue;
         const war = Dp.atWar(w, a.id, b.id);
         const both = A && A.res.trade && A.members.includes(a.id) && A.members.includes(b.id);
-        const canTrade = !war && a.ideo[2] > -0.65 && b.ideo[2] > -0.65 && a.tech.propulsion >= 2 && b.tech.propulsion >= 2;
+        const linked = Dp.sharesPlanet(a, b) || (a.tech.propulsion >= 2 && b.tech.propulsion >= 2) || (a.tech.propulsion >= 1 && b.tech.propulsion >= 1 && Dp.sharesStar(a, b));
+        const canTrade = !war && linked && a.ideo[2] > -0.65 && b.ideo[2] > -0.65;
         if (!ra.trade && canTrade && ((ra.op > 15 && rb.op > 15) || (both && ra.op > -20 && rb.op > -20))) {
           setTreaty(a, b, 'trade', true);
           GB.Sim.log(w, 'diplomacy', `The ${a.name} and the ${b.name} open trade relations.`, { civIds: [a.id, b.id], imp: 0 });
@@ -169,36 +197,44 @@
   };
 
   Dp.near = function (w, a, b, maxHops) {
-    if (!a.starIds.length || !b.starIds.length) return false;
-    const h = GB.Galaxy.hops(w, a.starIds, maxHops);
-    for (const s of b.starIds) if (h.has(s)) return true;
+    if (Dp.sharesPlanet(a, b)) return true;
+    if (!a.allStars.length || !b.allStars.length) return false;
+    const h = GB.Galaxy.hops(w, a.allStars, maxHops);
+    for (const s of b.allStars) if (h.has(s)) return true;
     return false;
   };
 
   Dp.considerWar = function (w, a) {
-    if (a.tech.propulsion < 2 || a.stability < 25) return;
+    if (a.stability < 25) return;
     const enemies = w._enemies[a.id];
     if (!enemies || enemies.size >= 2) return;
     if (w.tick - a.lastWarDecl < 60) return;
     const myPow = Dp.sidePower(w, a);
-    if (myPow < 5) return;
+    if (myPow < 3) return;
     const L = GB.Politics.leaderMods(a);
     const sp = w.species[a.speciesId];
+    const rel = a.stateReligion != null ? w.religions[a.stateReligion] : null;
+    const pacifistFaith = rel && rel.tenets.includes('pacifist') ? 0.5 : 1;
     for (const id in a.relations) {
       const b = w.civs[id];
       const r = a.relations[id];
       if (!b.alive || enemies.has(b.id) || r.truce > w.tick || r.nap || r.ally) continue;
       if (r.op > -25) continue;
-      if (!Dp.near(w, a, b, 3)) continue;
+      if (!Dp.canFight(w, a, b)) continue;
       const ratio = (myPow + 1) / (Dp.sidePower(w, b) + 1);
-      if (ratio < 1.15) continue;
-      const aggr = U.clamp((a.ideo[3] + 1) / 2 + L.war + sp.traits.aggression * 0.15, 0.02, 1.5);
-      const p = aggr * 0.22 * Math.min(2, ratio - 1) * (-r.op / 60);
+      const neighbours = Dp.sharesPlanet(a, b);
+      if (ratio < (neighbours ? 1.02 : 1.15)) continue;
+      const aggr = U.clamp((a.ideo[3] + 1) / 2 + L.war + sp.traits.aggression * 0.15, 0.02, 1.5) * pacifistFaith;
+      const p = aggr * (neighbours ? 0.35 : 0.22) * U.clamp(ratio - 0.95, 0.05, 2) * (-r.op / 55);
       if (!U.chance(p)) continue;
       let goal = 'conquest';
-      const bHoldsKin = b.speciesId !== a.speciesId && b.planetIds.some((pid) => w.planets[pid].speciesId === a.speciesId);
+      const share = Dp.sharesPlanet(a, b);
+      const bHoldsKin = b.speciesId !== a.speciesId && b.townIds.some((t) => w.towns[t].speciesId === a.speciesId);
+      const capP = GB.Civ.capitalPlanet(w, a).id;
       if (a.speciesId !== b.speciesId && a.ideo[2] < -0.5) goal = 'purge';
-      else if (a.ideo[4] > 0.4 && Math.abs(a.ideo[4] - b.ideo[4]) > 1.1) goal = 'holy';
+      else if (rel && b.stateReligion !== a.stateReligion && (rel.tenets.includes('zealous') || a.ideo[4] > 0.5)) goal = 'holy';
+      else if (share && a.speciesId === b.speciesId && b.planetIds.includes(capP) && a.townIds.length > b.townIds.length) goal = 'unification';
+      else if (share && !b.planetIds.includes(capP)) goal = 'claim';
       else if (bHoldsKin) goal = 'liberation';
       else if (U.ideoDist(a.ideo, b.ideo) > 2.2) goal = 'ideology';
       else if (r.griev > 20) goal = 'revenge';
@@ -209,7 +245,7 @@
   };
 
   function shortName(w, civ, other) {
-    if (other && civ.speciesId === other.speciesId) return w.planets[civ.capitalId].name.split(' ')[0];
+    if (other && civ.speciesId === other.speciesId) return w.towns[civ.capital].name.split(' ')[0];
     return w.species[civ.speciesId].adj;
   }
 
@@ -218,7 +254,7 @@
     Dp.meet(w, a, b, true);
     const name = opts.name || U.pick([
       `${shortName(w, a, b)}–${shortName(w, b, a)} War`,
-      `War of ${GB.Civ.capitalStar(w, b).name}`,
+      `War of ${w.towns[b.capital].name}`,
       `${shortName(w, a, b)}–${shortName(w, b, a)} ${D.WAR_GOALS[goal] || 'War'}`,
     ]);
     const war = { id: w.nextId.war++, name, a: [a.id], b: [b.id], goal, start: w.tick, score: 0, taken: {}, lost: {}, civil: !!opts.civil, startPlanets: {} };
@@ -249,14 +285,12 @@
         }
       }
     }
-    for (const id of war.a.concat(war.b)) war.startPlanets[id] = Math.max(1, w.civs[id].planetIds.length);
+    for (const id of war.a.concat(war.b)) war.startPlanets[id] = Math.max(1, w.civs[id].townIds.length);
     w.wars.push(war);
     Dp.computeEnemies(w);
-    if (!opts.civil) {
-      GB.Sim.log(w, 'war', `WAR! The ${a.name} declares war on the ${b.name} — ${D.WAR_GOALS[goal] || goal}.`, { civIds: [a.id, b.id], starId: GB.Civ.capitalStar(w, b).id, imp: 2 });
-    } else {
-      GB.Sim.log(w, 'war', `The ${war.name} begins between the ${a.name} and the ${b.name}.`, { civIds: [a.id, b.id], starId: GB.Civ.capitalStar(w, b).id, imp: 2 });
-    }
+    const o = { civIds: [a.id, b.id], starId: GB.Civ.capitalStar(w, b).id, townId: b.capital, imp: 2 };
+    if (!opts.civil) GB.Sim.log(w, 'war', `WAR! The ${a.name} declares war on the ${b.name}: ${D.WAR_GOALS[goal] || goal}.`, o);
+    else GB.Sim.log(w, 'war', `The ${war.name} begins between the ${a.name} and the ${b.name}.`, o);
     GB.Politics.pushFaction(a, 3, 1, 0.1);
     b.shock += 6;
     return war;
@@ -277,8 +311,8 @@
       const age = w.tick - war.start;
       if (age < 18 || age % 6 !== 0) continue;
       const la = w.civs[war.a[0]], lb = w.civs[war.b[0]];
-      const lostA = 1 - la.planetIds.length / war.startPlanets[la.id];
-      const lostB = 1 - lb.planetIds.length / war.startPlanets[lb.id];
+      const lostA = 1 - la.townIds.length / war.startPlanets[la.id];
+      const lostB = 1 - lb.townIds.length / war.startPlanets[lb.id];
       if (lostB > 0.55) { Dp.endWar(w, war, 'a', 'capitulation'); continue; }
       if (lostA > 0.55) { Dp.endWar(w, war, 'b', 'capitulation'); continue; }
       const th = (c) => 55 + c.ideo[3] * 20 + (c.leader.traits.includes('warmonger') ? 15 : 0) - (c.leader.traits.includes('peacemaker') ? 15 : 0);
@@ -295,24 +329,22 @@
     const sideA = war.a.map((id) => w.civs[id]), sideB = war.b.map((id) => w.civs[id]);
     const winners = winSide === 'a' ? sideA : winSide === 'b' ? sideB : [];
     const losers = winSide === 'a' ? sideB : winSide === 'b' ? sideA : [];
-    // civil wars / capitulations: winner annexes loser's nearby worlds
     if (how === 'capitulation' && winners.length && losers.length) {
       const win = winners[0], lose = losers[0];
-      if (war.civil && win.speciesId === lose.speciesId && win.id === lose.parentId) {
-        for (const pid of lose.planetIds.slice()) w.planets[pid].ownerId = win.id;
+      if ((war.civil && win.speciesId === lose.speciesId && (win.id === lose.parentId || lose.id === win.parentId)) || war.goal === 'unification') {
+        for (const tid of lose.townIds.slice()) w.towns[tid].ownerId = win.id;
       } else {
-        const h = GB.Galaxy.hops(w, win.starIds, 1);
         let n = 0;
-        for (const pid of lose.planetIds.slice()) {
-          const p = w.planets[pid];
-          if (pid !== lose.capitalId && h.has(p.starId) && n < 3) { p.ownerId = win.id; p.unrest = 60; n++; war.taken[win.id] = (war.taken[win.id] || 0) + 1; }
+        for (const tid of lose.townIds.slice()) {
+          const t = w.towns[tid];
+          if (tid !== lose.capital && win._planetSet.has(t.planetId) && n < 3) { t.ownerId = win.id; t.unrest = 60; n++; war.taken[win.id] = (war.taken[win.id] || 0) + 1; }
         }
       }
       GB.Civ.computeOwnership(w);
     }
     for (const x of sideA) for (const y of sideB) {
-      if (x.relations[y.id]) { x.relations[y.id].truce = w.tick + 120; }
-      if (y.relations[x.id]) { y.relations[x.id].truce = w.tick + 120; }
+      if (x.relations[y.id]) x.relations[y.id].truce = w.tick + 120;
+      if (y.relations[x.id]) y.relations[x.id].truce = w.tick + 120;
     }
     for (const c of winners) { GB.Politics.pushRuling(c, 0.15); c.shock += 8; }
     for (const c of losers) {
@@ -322,13 +354,14 @@
       c.shock -= 8;
       for (const x of winners) if (c.relations[x.id]) c.relations[x.id].griev += 20;
     }
-    for (const p of w.planets) if (p.siege) p.siege = null;
+    const ids = new Set(war.a.concat(war.b));
+    for (const t of w.towns) if (t.siege && ids.has(t.siege.civId)) t.siege = null;
     const yrs = ((w.tick - war.start) / 12).toFixed(1);
     const takenTxt = Object.keys(war.taken).length
-      ? ' ' + Object.entries(war.taken).map(([id, n]) => `${w.civs[id].name} took ${n} world${n === 1 ? '' : 's'}`).join('; ') + '.'
+      ? ' ' + Object.entries(war.taken).map(([id, n]) => `${w.civs[id].name} took ${n} town${n === 1 ? '' : 's'}`).join('; ') + '.'
       : '';
-    let text;
     const lead = (side) => (side[0] ? side[0].name : 'the fallen');
+    let text;
     if (how === 'capitulation') text = `The ${lead(losers)} capitulates. The ${war.name} ends after ${yrs} years in victory for the ${lead(winners)}.`;
     else if (how === 'collapse') text = `The ${war.name} ends after ${yrs} years as one side ceases to exist.`;
     else if (how === 'assembly') text = `Under Galactic Assembly ceasefire terms, the ${war.name} ends after ${yrs} years.`;
@@ -336,35 +369,38 @@
     else if (winners.length) text = `Peace treaty signed: the ${war.name} ends after ${yrs} years, a victory for the ${lead(winners)}.`;
     else text = `The exhausted belligerents sign a white peace, ending the ${war.name} after ${yrs} years.`;
     GB.Sim.log(w, 'war', text + takenTxt, { civIds: war.a.concat(war.b), imp: 2 });
-    w.pastWars.unshift({ name: war.name, start: war.start, end: w.tick, a: war.a.slice(), b: war.b.slice(), winner: winSide, how, taken: war.taken, names: { a: sideA.map((c) => c.name), b: sideB.map((c) => c.name) } });
+    w.pastWars.unshift({ name: war.name, start: war.start, end: w.tick, a: war.a.slice(), b: war.b.slice(), winner: winSide, how, taken: war.taken });
     if (w.pastWars.length > 60) w.pastWars.length = 60;
     Dp.computeEnemies(w);
-    for (const f of w.fleets) if (f.type === 'war' && f.mission !== 'idle') { f.mission = 'idle'; }
+    for (const f of w.fleets) if (f.type === 'war' && f.mission !== 'idle') f.mission = 'idle';
+    for (const a of w.armies) if (ids.has(a.civId)) { a.target = null; a.mission = 'idle'; }
   };
 
-  // Peaceful unions: kindred civilizations with warm relations merge.
+  // Peaceful unions: kindred nations with warm relations merge.
   Dp.considerUnion = function (w, a) {
     if (w._enemies[a.id] && w._enemies[a.id].size) return;
     for (const id in a.relations) {
       const b = w.civs[id];
-      if (!b || !b.alive || b === a || !b.planetIds.length) continue;
-      if (b.planetIds.length > a.planetIds.length * 0.6) continue;
+      if (!b || !b.alive || b === a || !b.townIds.length) continue;
+      if (b.townIds.length > a.townIds.length * 0.6) continue;
       if (w._enemies[b.id] && w._enemies[b.id].size) continue;
       const ra = a.relations[id], rb = b.relations[a.id];
-      if (!rb || ra.op < 50 || rb.op < 50) continue;
+      const small = b.townIds.length <= 2;
+      if (!rb || ra.op < (small ? 30 : 45) || rb.op < (small ? 25 : 45)) continue;
       const same = a.speciesId === b.speciesId;
       if (!same && !(a.ideo[2] > 0.5 && b.ideo[2] > 0.5)) continue;
-      if (U.ideoDist(a.ideo, b.ideo) > 1.4) continue;
+      if (U.ideoDist(a.ideo, b.ideo) > (small ? 2 : 1.6)) continue;
       if (!Dp.near(w, a, b, 2)) continue;
-      if (!U.chance(same ? 0.15 : 0.05)) continue;
+      if (!U.chance(same ? (small ? 0.3 : 0.2) : 0.06)) continue;
       Dp.merge(w, a, b);
       return;
     }
   };
 
   Dp.merge = function (w, a, b) {
-    for (const pid of b.planetIds.slice()) w.planets[pid].ownerId = a.id;
+    for (const tid of b.townIds.slice()) w.towns[tid].ownerId = a.id;
     for (const f of w.fleets) if (f.civId === b.id) f.civId = a.id;
+    for (const ar of w.armies) if (ar.civId === b.id) ar.civId = a.id;
     for (const k of D.TECH_KEYS) a.tech[k] = Math.max(a.tech[k], b.tech[k]);
     for (const pid in b.kp) if (!a.kp[pid] || (!a.kp[pid].vaccine && b.kp[pid].vaccine)) a.kp[pid] = b.kp[pid];
     for (const sid in b.known) a.known[sid] = 1;
@@ -375,7 +411,7 @@
     b.mergedInto = a.id;
     a.shock += 5;
     GB.Sim.log(w, 'politics', a.speciesId === b.speciesId
-      ? `The ${b.name} votes to reunite with the ${a.name}.`
+      ? `The ${b.name} votes to unite with the ${a.name}.`
       : `The ${b.name} joins the ${a.name} in a union of peoples.`, { civIds: [a.id, b.id], starId: GB.Civ.capitalStar(w, a).id, imp: 2 });
     GB.Civ.computeOwnership(w);
     w._terrDirty = true;
@@ -387,8 +423,8 @@
     bioban: 'Biological Weapons Convention',
     trade: 'Free Trade Compact',
     repeal_trade: 'Repeal of the Free Trade Compact',
+    refugees: 'Refugee Protection Treaty',
   };
-
   Dp.resLabel = (k) => RES_LABEL[k] || k;
 
   Dp.assembly = function (w) {
@@ -398,8 +434,8 @@
       const cands = ftl.filter((c) => c.ideo[2] > -0.6 && Object.keys(c.relations).filter((id) => w.civs[id].alive && w.civs[id].tech.propulsion >= 2).length >= 2);
       if (cands.length >= 3) {
         const host = U.maxBy(cands, (c) => c.pop);
-        A = w.assembly = { founded: w.tick, hostId: host.id, seat: w.planets[host.capitalId].name, members: cands.map((c) => c.id), res: {}, sanctions: {}, next: w.tick + 36, votes: [] };
-        GB.Sim.log(w, 'diplomacy', `The Galactic Assembly convenes for the first time on ${A.seat}, uniting ${cands.length} civilizations.`, { civIds: A.members.slice(), starId: GB.Civ.capitalStar(w, host).id, imp: 2 });
+        A = w.assembly = { founded: w.tick, hostId: host.id, seat: w.towns[host.capital].name, members: cands.map((c) => c.id), res: {}, sanctions: {}, next: w.tick + 36, votes: [] };
+        GB.Sim.log(w, 'diplomacy', `The Galactic Assembly convenes for the first time in ${A.seat}, uniting ${cands.length} civilizations.`, { civIds: A.members.slice(), starId: GB.Civ.capitalStar(w, host).id, imp: 2 });
       }
       return;
     }
@@ -426,11 +462,11 @@
     const pandemic = GB.Disease.worstActive(w);
     if (!A.res.health) props.push({ type: 'health', wt: pandemic ? 3 : 0.5 });
     if (!A.res.bioban) props.push({ type: 'bioban', wt: w.bioweaponUses ? 4 : 0.6 });
+    if (!A.res.refugees) props.push({ type: 'refugees', wt: (w.stats.refugees || 0) > 50 ? 2 : 0.3 });
     if (!A.res.trade) props.push({ type: 'trade', wt: 1 });
     else props.push({ type: 'repeal_trade', wt: 0.3 });
-    const recent = (w.aggressions || []).filter((x) => w.tick - x.tick < 180);
     const counts = {};
-    for (const x of recent) counts[x.civId] = (counts[x.civId] || 0) + 1;
+    for (const x of (w.aggressions || []).filter((x) => w.tick - x.tick < 180)) counts[x.civId] = (counts[x.civId] || 0) + 1;
     for (const id in counts) {
       const c = w.civs[id];
       if (counts[id] >= 2 && c.alive && !(A.sanctions[id] > w.tick)) props.push({ type: 'sanction', target: c, wt: 2.5 });
@@ -448,12 +484,12 @@
       switch (prop.type) {
         case 'ceasefire': {
           const inA = prop.war.a.includes(c.id), inB = prop.war.b.includes(c.id);
-          if ((inA && prop.war.score > 3) || (inB && prop.war.score < -3)) p = 0.1;
-          else p = 0.65 - I[3] * 0.35;
+          p = (inA && prop.war.score > 3) || (inB && prop.war.score < -3) ? 0.1 : 0.65 - I[3] * 0.35;
           break;
         }
         case 'health': p = 0.5 + I[1] * 0.25 + I[2] * 0.2 + ((c._pand || 0) > 0.001 ? 0.3 : 0); break;
         case 'bioban': p = 0.6 + I[2] * 0.2 - Math.max(0, I[3]) * 0.3 + (c.bioVictim ? 0.3 : 0) - (c.bioUser ? 0.6 : 0); break;
+        case 'refugees': p = 0.45 + I[2] * 0.35 + I[1] * 0.1; break;
         case 'trade': p = 0.5 - I[1] * 0.35 + I[2] * 0.15; break;
         case 'repeal_trade': p = 0.3 + I[1] * 0.3 - I[2] * 0.2; break;
         case 'sanction': {

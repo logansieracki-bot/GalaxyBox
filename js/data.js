@@ -18,6 +18,7 @@
     frozen: { name: 'Frozen', color: '#a6bccc', hab: false },
     gas: { name: 'Gas Giant', color: '#c99c6b', hab: false, giant: true },
     icegiant: { name: 'Ice Giant', color: '#7fb4da', hab: false, giant: true },
+    proto: { name: 'Protoplanet', color: '#ff7a3a', hab: false },
   };
   const HAB_TYPES = ['terran', 'ocean', 'jungle', 'desert', 'arid', 'tundra', 'arctic'];
 
@@ -108,6 +109,8 @@
     civil: 'Civil War',
     revenge: 'Revenge',
     divine: 'Divine Provocation',
+    claim: 'Territorial Claim',
+    unification: 'Unification',
   };
 
   // Event categories for the chronicle.
@@ -119,8 +122,32 @@
     discovery: { name: 'Discovery', icon: '🔭', color: '#ffd86b' },
     expansion: { name: 'Expansion', icon: '🪐', color: '#6bffd2' },
     disaster: { name: 'Disaster', icon: '💥', color: '#ff9d4d' },
+    religion: { name: 'Faith', icon: '🕯️', color: '#f5d77a' },
+    migration: { name: 'Refugees', icon: '🧳', color: '#9fd0ff' },
+    espionage: { name: 'Espionage', icon: '🕵️', color: '#b8b8c8' },
     divine: { name: 'Divine', icon: '✨', color: '#ffffff' },
   };
 
-  GB.D = { PT, HAB_TYPES, STAR_TYPES, STAR_BY_CLS, AX, AXES, GOVS, TRAITS, TECHS, TECH_KEYS, ERAS, BODIES, WAR_GOALS, CAT };
+  // How far (in map units) a civilization's rockets can reach at each propulsion level.
+  // Level 1 reaches only worlds of the home star; later levels open neighbouring stars and beyond.
+  const PROP_RANGE = [0, 0, 95, 150, 220, 300, 400, 520, 680, 900, 1e9];
+
+  const TENETS = {
+    pacifist: { name: 'Pacifist', desc: 'abhors war' },
+    zealous: { name: 'Zealous', desc: 'converts by any means; welcomes holy war' },
+    healing: { name: 'Healing', desc: 'tends the sick; trusts medicine' },
+    apocalyptic: { name: 'Apocalyptic', desc: 'awaits the end; distrusts vaccines' },
+    xenophile: { name: 'Universalist', desc: 'all peoples are kin' },
+    xenophobe: { name: 'Chosen People', desc: 'only its own species is saved' },
+    ascetic: { name: 'Ascetic', desc: 'humble, stable, slow-growing' },
+    expansionist: { name: 'Manifest Destiny', desc: 'the stars are a promised land' },
+    ancestral: { name: 'Ancestral', desc: 'rooted in tradition; rarely spreads' },
+    mystic: { name: 'Mystic', desc: 'seeks visions over science' },
+    machine: { name: 'Machine Gospel', desc: 'worships the thinking machine' },
+  };
+
+  const JOBS = ['Farmer', 'Merchant', 'Miner', 'Scholar', 'Priest', 'Healer', 'Builder', 'Hunter', 'Fisher', 'Smith', 'Artist', 'Courier', 'Herder', 'Weaver'];
+  const JOBS_SPACE = ['Engineer', 'Pilot', 'Programmer', 'Doctor', 'Teacher', 'Technician', 'Trader', 'Botanist', 'Journalist', 'Clerk'];
+
+  GB.D = { PT, HAB_TYPES, STAR_TYPES, STAR_BY_CLS, AX, AXES, GOVS, TRAITS, TECHS, TECH_KEYS, ERAS, BODIES, WAR_GOALS, CAT, PROP_RANGE, TENETS, JOBS, JOBS_SPACE };
 })();

@@ -1,5 +1,6 @@
 'use strict';
-// Epidemiology: SEIR model per planet, interplanetary spread, mutation, vaccines, quarantine politics, bioweapons.
+// Epidemiology: an SEIR model in every town, spread between towns, worlds and stars, mutation,
+// vaccines, quarantine politics and bioweapons.
 (function () {
   const GB = window.GB;
   const { U, Names } = GB;
@@ -23,13 +24,14 @@
       lethality: o.lethality,
       mutation: o.mutation,
       waning: o.waning != null ? o.waning : 0.02,
-      origin: o.origin || { planetId: null, civId: null, tick: w.tick, type: 'natural' },
+      origin: o.origin || { townId: null, planetId: null, civId: null, tick: w.tick, type: 'natural' },
       engineered: !!o.engineered,
       divine: !!o.divine,
       totalInfected: 0,
       totalDeaths: 0,
       curInfected: 0,
       planets: 0,
+      towns: 0,
       peakPlanets: 0,
       active: true,
       discovered: false,
@@ -52,26 +54,30 @@
     return pa.hosts.includes(speciesId) ? 1 : 0.25;
   };
 
-  Ds.seed = function (w, p, pid, amount = 0.0008) {
-    if (p.speciesId == null || p.pop <= 0) return false;
+  Ds.seed = function (w, t, pid, amount = 0.0008) {
+    if (!t || t.dead || t.pop <= 0) return false;
     const pa = w.pathogens[pid];
-    if (!Ds.compat(w, pa, p.speciesId)) return false;
-    let inf = p.infections.find((i) => i.pid === pid);
+    if (!Ds.compat(w, pa, t.speciesId)) return false;
+    let inf = t.infections.find((i) => i.pid === pid);
     if (inf) {
       if (inf.e + inf.i < 1e-4) inf.e += amount;
     } else {
-      if (p.infections.length >= 4) return false;
-      p.infections.push({ pid, e: amount, i: amount * 0.3, r: 0, d: 0 });
+      if (t.infections.length >= 4) return false;
+      t.infections.push({ pid, e: amount, i: amount * 0.3, r: 0, d: 0 });
     }
     pa.active = true;
     return true;
   };
 
-  Ds.randomNatural = function (w, p) {
-    const sp = w.species[p.speciesId];
+  function origin(w, t, type) {
+    return { townId: t.id, planetId: t.planetId, civId: t.ownerId, tick: w.tick, type };
+  }
+
+  Ds.randomNatural = function (w, t) {
+    const sp = w.species[t.speciesId];
     const killer = U.chance(0.07);
     return Ds.create(w, {
-      place: p.name,
+      place: t.name,
       biochem: sp.biochem,
       hosts: [sp.id],
       r0: U.range(1.2, 2.2) + Math.pow(U.rand(), 2) * 4.5,
@@ -80,120 +86,115 @@
       lethality: killer ? U.range(0.12, 0.55) : Math.pow(U.rand(), 3) * 0.08,
       mutation: U.range(0.05, 0.6),
       waning: U.range(0.005, 0.05),
-      origin: { planetId: p.id, civId: p.ownerId, tick: w.tick, type: 'natural' },
+      origin: origin(w, t, 'natural'),
     });
   };
 
-  Ds.ancient = function (w, p) {
-    const sp = w.species[p.speciesId];
+  Ds.ancient = function (w, t) {
+    const sp = w.species[t.speciesId];
     const hosts = w.species.filter((s) => s.biochem === sp.biochem).map((s) => s.id);
     const pa = Ds.create(w, {
       name: `${U.pick(['Precursor', 'Elder', 'Sleeper', 'Tomb'])} ${U.pick(['Plague', 'Blight', 'Rot', 'Wasting'])}`,
-      kind: 'prion',
-      biochem: sp.biochem,
-      hosts,
-      r0: U.range(3, 6.5),
-      duration: U.range(1.5, 3),
-      incubation: U.range(1, 3),
-      lethality: U.range(0.2, 0.55),
-      mutation: 0.1,
-      waning: 0.003,
-      origin: { planetId: p.id, civId: p.ownerId, tick: w.tick, type: 'ancient' },
+      kind: 'prion', biochem: sp.biochem, hosts,
+      r0: U.range(3, 6.5), duration: U.range(1.5, 3), incubation: U.range(1, 3), lethality: U.range(0.2, 0.55),
+      mutation: 0.1, waning: 0.003, origin: origin(w, t, 'ancient'),
     });
-    Ds.seed(w, p, pa.id, 0.003);
+    Ds.seed(w, t, pa.id, 0.003);
     return pa;
   };
 
-  Ds.mutate = function (w, pa, p, forced) {
+  Ds.mutate = function (w, pa, t, forced) {
     const root = w.pathogens[pa.rootId];
     const strainN = w.pathogens.filter((x) => x.rootId === pa.rootId).length;
     const np = Ds.create(w, {
       name: `${root.name}-${U.GREEK[strainN % 24]}${strainN >= 24 ? Math.floor(strainN / 24) + 1 : ''}`,
-      rootId: pa.rootId,
-      parentId: pa.id,
-      strain: strainN,
-      kind: pa.kind,
-      biochem: pa.biochem,
-      hosts: pa.hosts,
+      rootId: pa.rootId, parentId: pa.id, strain: strainN, kind: pa.kind, biochem: pa.biochem, hosts: pa.hosts,
       r0: U.clamp(pa.r0 * U.range(0.85, 1.35), 0.5, 18),
       duration: U.clamp(pa.duration * U.range(0.8, 1.25), 0.5, 6),
       incubation: U.clamp(pa.incubation * U.range(0.7, 1.4), 0.2, 8),
       lethality: U.clamp(pa.lethality * U.range(0.5, 1.8) + (U.chance(0.04) ? 0.15 : 0), 0, 0.95),
       mutation: U.clamp(pa.mutation * U.range(0.8, 1.2), 0.01, 1),
-      waning: pa.waning,
-      origin: { planetId: p.id, civId: p.ownerId, tick: w.tick, type: 'mutation' },
-      engineered: pa.engineered,
-      divine: pa.divine,
+      waning: pa.waning, origin: origin(w, t, 'mutation'), engineered: pa.engineered, divine: pa.divine,
     });
     np.hue = pa.hue + U.range(-15, 15);
     let jumped = null;
     if (U.chance(forced ? 0.5 : 0.12)) {
+      const p = w.planets[t.planetId];
       const near = new Set([p.starId, ...w.stars[p.starId].lanes]);
       const cands = new Set();
-      for (const sid of near) for (const pid of w.stars[sid].planetIds) {
-        const q = w.planets[pid];
-        if (q.speciesId != null && !np.hosts.includes(q.speciesId) && w.species[q.speciesId].biochem === np.biochem) cands.add(q.speciesId);
+      for (const sid of near) for (const pid of w.stars[sid].planetIds) for (const tid of w.planets[pid].townIds) {
+        const q = w.towns[tid];
+        if (!q.dead && !np.hosts.includes(q.speciesId) && w.species[q.speciesId].biochem === np.biochem) cands.add(q.speciesId);
       }
       if (cands.size) { jumped = U.pick([...cands]); np.hosts.push(jumped); }
     }
-    Ds.seed(w, p, np.id, 0.002);
+    Ds.seed(w, t, np.id, 0.002);
     const nastier = np.r0 > pa.r0 * 1.15 || np.lethality > pa.lethality * 1.3 + 0.02;
-    if (jumped != null) {
-      GB.Sim.log(w, 'disease', `Cross-species jump! A new strain, ${np.name}, can now infect the ${w.species[jumped].name}.`, { starId: p.starId, civIds: p.ownerId != null ? [p.ownerId] : [], imp: 2 });
-    } else if (forced || (nastier && (pa.discovered || pa.totalDeaths > 5))) {
-      GB.Sim.log(w, 'disease', `The ${pa.name} mutates on ${p.name}: the new ${np.name} strain is ${np.lethality > pa.lethality * 1.3 ? 'deadlier' : 'more contagious'} (R₀ ${np.r0.toFixed(1)}, fatality ${U.pct(np.lethality, 1)}).`, { starId: p.starId, civIds: p.ownerId != null ? [p.ownerId] : [], imp: 1 });
+    const o = { starId: w.planets[t.planetId].starId, townId: t.id, civIds: t.ownerId != null ? [t.ownerId] : [] };
+    if (jumped != null) GB.Sim.log(w, 'disease', `Cross-species jump in ${t.name}! A new strain, ${np.name}, can now infect the ${w.species[jumped].name}.`, { ...o, imp: 2 });
+    else if (forced || (nastier && (pa.discovered || pa.totalDeaths > 5))) {
+      GB.Sim.log(w, 'disease', `The ${pa.name} mutates in ${t.name}: the new ${np.name} strain is ${np.lethality > pa.lethality * 1.3 ? 'deadlier' : 'more contagious'} (R₀ ${np.r0.toFixed(1)}, fatality ${U.pct(np.lethality, 1)}).`, { ...o, imp: 1 });
     }
     return np;
   };
 
-  Ds.detect = function (w, civ, pa, p) {
+  Ds.detect = function (w, civ, pa, t) {
     const parentK = pa.parentId != null ? civ.kp[pa.parentId] : null;
     civ.kp[pa.id] = { cure: parentK && parentK.vaccine ? 0.6 : parentK ? parentK.cure * 0.5 : 0, vaccine: false, since: w.tick };
+    const p = w.planets[t.planetId];
+    const o = { starId: p.starId, townId: t.id, civIds: [civ.id] };
     if (!pa.discovered) {
       pa.discovered = true;
       pa.discoveredBy = civ.id;
       const severe = pa.lethality > 0.05 || pa.r0 > 3.5;
-      GB.Sim.log(w, 'disease', `Outbreak! A new ${pa.kind}, the ${pa.name}, is identified on ${p.name} (${civ.name}). R₀ ≈ ${pa.r0.toFixed(1)}, fatality ${U.pct(pa.lethality, 1)}.`, { starId: p.starId, civIds: [civ.id], imp: severe ? 2 : 1 });
+      GB.Sim.log(w, 'disease', `Outbreak! A new ${pa.kind}, the ${pa.name}, is identified in ${t.name} on ${p.name} (${civ.name}). R₀ ≈ ${pa.r0.toFixed(1)}, fatality ${U.pct(pa.lethality, 1)}.`, { ...o, imp: severe ? 2 : 1 });
     } else {
-      GB.Sim.log(w, 'disease', `The ${pa.name} reaches the ${civ.name} at ${p.name}.`, { starId: p.starId, civIds: [civ.id], imp: 0 });
+      GB.Sim.log(w, 'disease', `The ${pa.name} reaches the ${civ.name} at ${t.name}.`, { ...o, imp: 0 });
     }
     const L = GB.Politics.leaderMods(civ);
-    if (pa.lethality > 0.01 && U.chance(L.denial + Math.max(0, civ.ideo[4]) * 0.12)) {
+    const rel = civ.stateReligion != null ? w.religions[civ.stateReligion] : null;
+    const apoc = rel && rel.tenets.includes('apocalyptic') ? 0.2 : 0;
+    if (pa.lethality > 0.01 && U.chance(L.denial + Math.max(0, civ.ideo[4]) * 0.12 + apoc)) {
       civ.policies.denial = w.tick + 24;
-      GB.Sim.log(w, 'politics', `${civ.leader.title} ${civ.leader.name} of the ${civ.name} dismisses the ${pa.name} as "nothing to fear" and refuses to act.`, { starId: p.starId, civIds: [civ.id], imp: 1 });
+      GB.Sim.log(w, 'politics', `${civ.leader.title} ${civ.leader.name} of the ${civ.name} dismisses the ${pa.name} as "nothing to fear" and refuses to act.`, { ...o, imp: 1 });
     }
   };
 
   Ds.update = function (w) {
-    for (const pa of w.pathogens) if (pa.active) { pa.curInfected = 0; pa.planets = 0; }
+    for (const pa of w.pathogens) if (pa.active) { pa.curInfected = 0; pa.planets = 0; pa.towns = 0; pa._pl = new Set(); }
     const activeN = Ds.activeCount(w);
-    for (const p of w.planets) {
-      if (!p.infections.length) continue;
-      if (p.pop <= 0 || p.speciesId == null) { p.infections.length = 0; continue; }
-      const civ = p.ownerId != null ? w.civs[p.ownerId] : null;
-      const sp = w.species[p.speciesId];
+    for (const p of w.planets) { p._inf = 0; p._leth = 0; }
+    for (const t of w.towns) {
+      if (t.dead || !t.infections.length) continue;
+      if (t.pop <= 0) { t.infections.length = 0; continue; }
+      const civ = t.ownerId != null ? w.civs[t.ownerId] : null;
+      const sp = w.species[t.speciesId];
       const med = civ ? civ.tech.medicine : 0;
       const q = civ && civ.policies.quarantine ? 0.4 : 0;
-      const dens = 0.6 + 0.4 * Math.min(1, p.pop / (p.size * 450));
-      const pop0 = p.pop;
+      const dens = 0.6 + 0.4 * Math.min(1, t.pop / Math.max(1, t._K || t.pop));
+      const rel = t.religionId != null ? w.religions[t.religionId] : null;
+      const pop0 = t.pop;
+      const p = w.planets[t.planetId];
       let deaths = 0;
-      for (let k = p.infections.length - 1; k >= 0; k--) {
-        const inf = p.infections[k];
+      for (let k = t.infections.length - 1; k >= 0; k--) {
+        const inf = t.infections[k];
         const pa = w.pathogens[inf.pid];
         const compat = Ds.compat(w, pa, sp.id);
-        if (!compat) { p.infections.splice(k, 1); continue; }
-        const beta = (pa.r0 / pa.duration) * compat * (1 - q) * (1 - Math.min(0.5, med * 0.03)) * dens;
+        if (!compat) { t.infections.splice(k, 1); continue; }
+        const beta = (pa.r0 / pa.duration) * compat * (1 - q) * (1 - Math.min(0.5, med * 0.03)) * dens * (t.siege ? 1.3 : 1);
         const s = Math.max(0, 1 - inf.e - inf.i - inf.r);
         const newE = Math.min(s * 0.95, beta * s * inf.i);
         const eToI = inf.e * Math.min(1, 1 / pa.incubation);
         const iOut = inf.i * Math.min(1, 1 / pa.duration);
-        const ifr = U.clamp(pa.lethality * (1 - 0.07 * med) * (1 - sp.traits.resilience) * (compat >= 1 ? 1 : 0.5), 0, 0.98);
+        const ifr = U.clamp(pa.lethality * (1 - 0.07 * med) * (1 - sp.traits.resilience) * (compat >= 1 ? 1 : 0.5) * (rel && rel.tenets.includes('healing') ? 0.85 : 1), 0, 0.98);
         const dFrac = iOut * ifr;
         let vac = 0;
         if (civ) {
           const kk = civ.kp[pa.id];
           if (kk && kk.vaccine) {
-            const hes = 1 - 0.35 * Math.max(0, civ.ideo[4]) - 0.25 * Math.max(0, -civ.ideo[0]);
+            let hes = 1 - 0.35 * Math.max(0, civ.ideo[4]) - 0.25 * Math.max(0, -civ.ideo[0]);
+            if (rel && rel.tenets.includes('apocalyptic')) hes *= 0.6;
+            if (rel && rel.tenets.includes('healing')) hes = Math.min(1, hes + 0.2);
             vac = Math.max(0, Math.min(s - newE, s * 0.06 * (1 + med * 0.08) * hes));
           }
         }
@@ -206,7 +207,13 @@
         inf.d += dead;
         pa.totalDeaths += dead;
         pa.totalInfected += eToI * pop0;
-        if (inf.e + inf.i > 1e-6) { pa.planets++; pa.curInfected += (inf.i + inf.e) * pop0; }
+        if (inf.e + inf.i > 1e-6) {
+          pa.towns++;
+          (pa._pl || (pa._pl = new Set())).add(t.planetId);
+          pa.curInfected += (inf.i + inf.e) * pop0;
+          p._inf += (inf.i + inf.e) * pop0;
+          p._leth = Math.max(p._leth, pa.lethality);
+        }
         if (civ) {
           civ.recentDeaths += dead;
           civ.stats.deathsDisease += dead;
@@ -214,42 +221,41 @@
           if (oc != null && oc !== civ.id && civ.relations[oc] && dead > 0.01) {
             civ.relations[oc].blame = Math.min(40, civ.relations[oc].blame + (dead / Math.max(1, civ.pop)) * 400);
           }
-          if (!civ.kp[pa.id] && (inf.i > 0.003 || inf.d > 1)) Ds.detect(w, civ, pa, p);
+          if (!civ.kp[pa.id] && (inf.i > 0.003 || inf.d > 1)) Ds.detect(w, civ, pa, t);
         }
-        // mutation
-        if (inf.i > 1e-4 && activeN < 50 && U.chance(pa.mutation * 0.015 * Math.min(1, inf.i * 20) * Math.min(1, p.pop / 300))) {
-          Ds.mutate(w, pa, p, false);
-        }
+        if (inf.i > 1e-4 && activeN < 50 && U.chance(pa.mutation * 0.015 * Math.min(1, inf.i * 20) * Math.min(1, t.pop / 150))) Ds.mutate(w, pa, t, false);
         if (inf.e + inf.i < 1e-6) {
           inf.e = 0; inf.i = 0;
-          if (inf.r < 0.02) p.infections.splice(k, 1);
+          if (inf.r < 0.02) t.infections.splice(k, 1);
         }
       }
       if (deaths > 0) {
-        p.pop = Math.max(0, p.pop - deaths);
+        t.pop = Math.max(0, t.pop - deaths);
+        t._deaths = (t._deaths || 0) * 0.5 + deaths;
         w.stats.diseaseDeaths += deaths;
-        if (p.pop > 0) {
-          const sc = pop0 / p.pop;
-          for (const inf of p.infections) {
+        if (t.pop > 0) {
+          const sc = pop0 / t.pop;
+          for (const inf of t.infections) {
             inf.e *= sc; inf.i *= sc; inf.r *= sc;
-            const t = inf.e + inf.i + inf.r;
-            if (t > 1) { inf.e /= t; inf.i /= t; inf.r /= t; }
+            const tot = inf.e + inf.i + inf.r;
+            if (tot > 1) { inf.e /= tot; inf.i /= tot; inf.r /= tot; }
           }
         }
       }
     }
-    // pathogen lifecycle
+    for (const p of w.planets) if (p._inf > 0 && p.pop > 0) p._inf /= p.pop;
     const carried = new Set();
     for (const f of w.fleets) if (f.carrier != null) carried.add(f.carrier);
+    for (const m of w.migrants) if (m.carrier != null) carried.add(m.carrier);
     for (const pa of w.pathogens) {
       if (!pa.active) continue;
+      pa.planets = pa._pl ? pa._pl.size : 0;
+      delete pa._pl;
       if (pa.planets > pa.peakPlanets) pa.peakPlanets = pa.planets;
-      if (pa.planets === 0 && !carried.has(pa.id)) {
+      if (pa.towns === 0 && !carried.has(pa.id)) {
         pa.active = false;
         pa.endTick = w.tick;
-        if (pa.discovered && pa.totalDeaths > 1) {
-          GB.Sim.log(w, 'disease', `The ${pa.name} has burned out after killing ${U.fmtPop(pa.totalDeaths)}.`, { imp: pa.totalDeaths > 500 ? 1 : 0 });
-        }
+        if (pa.discovered && pa.totalDeaths > 1) GB.Sim.log(w, 'disease', `The ${pa.name} has burned out after killing ${U.fmtPop(pa.totalDeaths)}.`, { imp: pa.totalDeaths > 500 ? 1 : 0 });
       }
     }
     Ds.spread(w);
@@ -257,44 +263,51 @@
 
   Ds.spread = function (w) {
     const Dp = GB.Diplomacy;
-    for (const p of w.planets) {
-      if (!p.infections.length || p.pop <= 0) continue;
-      const civ = p.ownerId != null ? w.civs[p.ownerId] : null;
+    for (const t of w.towns) {
+      if (t.dead || !t.infections.length || t.pop <= 0) continue;
+      const civ = t.ownerId != null ? w.civs[t.ownerId] : null;
+      const p = w.planets[t.planetId];
       const star = w.stars[p.starId];
       const prop = civ ? civ.tech.propulsion : 0;
-      for (const inf of p.infections) {
+      const qOut = civ && civ.policies.quarantine ? 0.25 : 1;
+      for (const inf of t.infections) {
         if (inf.i < 2e-5) continue;
         const pa = w.pathogens[inf.pid];
-        const press = inf.i * Math.min(1, p.pop / 30) * (civ && civ.policies.quarantine ? 0.25 : 1);
+        const press = inf.i * Math.min(1, t.pop / 20) * qOut;
+        // along roads to other towns of the same world
+        for (const tid of p.townIds) {
+          if (tid === t.id) continue;
+          const q = w.towns[tid];
+          if (q.dead || q.pop <= 0) continue;
+          const d = U.hyp((q.x - t.x) * 1.6, q.y - t.y);
+          const link = (q.ownerId === t.ownerId ? 1.3 : civ && civ.relations[q.ownerId] && civ.relations[q.ownerId].trade ? 1 : 0.5) * Math.exp(-d / 0.22);
+          if (U.chance(press * 0.9 * link * Ds.compat(w, pa, q.speciesId))) Ds.seed(w, q, pa.id);
+        }
         if (prop >= 1) {
           for (const pid of star.planetIds) {
             if (pid === p.id) continue;
-            const q = w.planets[pid];
-            if (q.pop <= 0 || q.speciesId == null) continue;
-            if (U.chance(press * 1.2 * Ds.compat(w, pa, q.speciesId))) Ds.seed(w, q, pa.id);
+            for (const tid of w.planets[pid].townIds) {
+              const q = w.towns[tid];
+              if (!q.dead && U.chance(press * 0.25 * Ds.compat(w, pa, q.speciesId))) Ds.seed(w, q, pa.id);
+            }
           }
         }
         if (prop >= 2) {
           for (const ns of star.lanes) {
             for (const pid of w.stars[ns].planetIds) {
-              const q = w.planets[pid];
-              if (q.pop <= 0 || q.speciesId == null || q.ownerId == null) continue;
-              let rel = 0.15;
-              if (q.ownerId === p.ownerId) rel = 1;
-              else if (civ && civ.relations[q.ownerId]) {
-                const r = civ.relations[q.ownerId];
-                rel = r.trade ? 0.6 : Dp.atWar(w, civ.id, q.ownerId) ? 0.4 : 0.15;
+              for (const tid of w.planets[pid].townIds) {
+                const q = w.towns[tid];
+                if (q.dead || q.ownerId == null) continue;
+                let rel = 0.15;
+                if (q.ownerId === t.ownerId) rel = 1;
+                else if (civ && civ.relations[q.ownerId]) rel = civ.relations[q.ownerId].trade ? 0.6 : Dp.atWar(w, civ.id, q.ownerId) ? 0.4 : 0.15;
+                if (w.civs[q.ownerId].policies.quarantine) rel *= 0.3;
+                if (U.chance(press * 0.07 * rel * Ds.compat(w, pa, q.speciesId))) Ds.seed(w, q, pa.id);
               }
-              if (w.civs[q.ownerId].policies.quarantine) rel *= 0.3;
-              if (U.chance(press * 0.22 * rel * Ds.compat(w, pa, q.speciesId))) Ds.seed(w, q, pa.id);
             }
           }
           if (civ && inf.i > 0.01) {
-            for (const o of Dp.tradePartners(w, civ)) {
-              if (!U.chance(press * 0.05)) continue;
-              const q = w.planets[o.capitalId];
-              Ds.seed(w, q, pa.id);
-            }
+            for (const o of Dp.tradePartners(w, civ)) if (U.chance(press * 0.04)) Ds.seed(w, w.towns[o.capital], pa.id);
           }
         }
       }
@@ -303,15 +316,16 @@
 
   Ds.natural = function (w) {
     if (Ds.activeCount(w) >= 40) return;
-    for (const p of w.planets) {
-      if (p.pop < 5 || p.speciesId == null) continue;
-      const civ = p.ownerId != null ? w.civs[p.ownerId] : null;
+    for (const t of w.towns) {
+      if (t.dead || t.pop < 3) continue;
+      const civ = t.ownerId != null ? w.civs[t.ownerId] : null;
       const med = civ ? civ.tech.medicine : 0;
+      const p = w.planets[t.planetId];
       const biome = p.type === 'jungle' ? 2 : p.type === 'ocean' ? 1.4 : 1;
-      const dens = Math.min(2, p.pop / (p.size * 400));
-      if (U.chance(0.00006 * biome * dens * (1 - Math.min(0.6, med * 0.05)))) {
-        const pa = Ds.randomNatural(w, p);
-        Ds.seed(w, p, pa.id);
+      const dens = Math.min(2, t.pop / Math.max(1, t._K || t.pop));
+      if (U.chance(0.00004 * biome * dens * (1 - Math.min(0.6, med * 0.05)))) {
+        const pa = Ds.randomNatural(w, t);
+        Ds.seed(w, t, pa.id);
       }
     }
   };
@@ -362,23 +376,21 @@
       civ.techProg.medicine += civ.hp * 0.8;
       civ.hp = 0;
     }
-    // quarantine politics
     const lvl = civ._pand || 0;
     let worstL = 0;
     for (const pa of active) worstL = Math.max(worstL, pa.lethality);
     const sev = lvl * (1 + worstL * 20);
     const pol = civ.policies;
+    const o = { civIds: [civ.id], starId: GB.Civ.capitalStar(w, civ).id, townId: civ.capital };
     if (!pol.quarantine) {
       if (pol.denial > w.tick) return;
       const th = (0.004 * (1 + Math.max(0, -civ.ideo[0]) * 1.5 + Math.max(0, -civ.ideo[1]) * 0.8)) / (1 + L.quarantine);
-      if (sev > th && civ.tech.propulsion >= 1) {
+      if (sev > th) {
         pol.quarantine = true;
         pol.qSince = w.tick;
-        GB.Sim.log(w, 'disease', `The ${civ.name} imposes quarantine: spaceports closed, interstellar trade suspended.`, { civIds: [civ.id], starId: GB.Civ.capitalStar(w, civ).id, imp: 1 });
-        if (civ.ideo[0] < -0.3) {
-          GB.Politics.pushFaction(civ, 0, -1, 0.08);
-          civ.shock -= 3;
-        } else GB.Politics.pushFaction(civ, 0, 1, 0.05);
+        GB.Sim.log(w, 'disease', `The ${civ.name} imposes quarantine: ${civ.tech.propulsion >= 1 ? 'spaceports closed, ' : 'roads closed, '}trade suspended.`, { ...o, imp: 1 });
+        if (civ.ideo[0] < -0.3) { GB.Politics.pushFaction(civ, 0, -1, 0.08); civ.shock -= 3; }
+        else GB.Politics.pushFaction(civ, 0, 1, 0.05);
       }
     } else if (lvl < 0.0005 && w.tick - pol.qSince > 6) {
       pol.quarantine = false;
@@ -386,7 +398,7 @@
     } else if (civ.ideo[0] < -0.2 && w.tick - pol.qSince > 18 && U.chance(0.04)) {
       pol.quarantine = false;
       pol.qSince = w.tick;
-      GB.Sim.log(w, 'politics', `Mass protests force the ${civ.name} to end its quarantine early.`, { civIds: [civ.id], starId: GB.Civ.capitalStar(w, civ).id, imp: 1 });
+      GB.Sim.log(w, 'politics', `Mass protests force the ${civ.name} to end its quarantine early.`, { ...o, imp: 1 });
     }
   };
 
@@ -397,32 +409,23 @@
     const L = GB.Politics.leaderMods(civ);
     const p = 0.05 * (1 + civ.ideo[3] + L.war) * ((1 - civ.ideo[2]) / 2) * (civ.ideo[4] < 0 ? 1.3 : 0.8) * (ban ? 0.25 : 1);
     if (!U.chance(p)) return;
-    const foes = [...w._enemies[civ.id]].map((id) => w.civs[id]).filter((e) => e.alive && e.speciesId !== civ.speciesId && e.planetIds.length && w.species[e.speciesId].biochem !== 'synthetic');
+    const foes = [...w._enemies[civ.id]].map((id) => w.civs[id]).filter((e) => e.alive && e.speciesId !== civ.speciesId && e.townIds.length && w.species[e.speciesId].biochem !== 'synthetic');
     if (!foes.length) return;
     const foe = U.pick(foes);
-    const cs = GB.Civ.capitalStar(w, civ);
-    const target = U.minBy(foe.planetIds.map((id) => w.planets[id]), (q) => Math.hypot(w.stars[q.starId].x - cs.x, w.stars[q.starId].y - cs.y) - q.pop * 0.01);
+    const target = U.maxBy(foe.townIds.map((id) => w.towns[id]), (q) => q.pop * (civ._planetSet.has(q.planetId) ? 3 : 1));
     const pa = Ds.create(w, {
-      name: Names.engineeredName(),
-      kind: 'virus',
-      biochem: w.species[foe.speciesId].biochem,
-      hosts: [foe.speciesId],
-      r0: U.range(2.5, 6),
-      duration: U.range(1, 2.5),
-      incubation: U.range(1.5, 4),
-      lethality: U.range(0.15, 0.5),
-      mutation: 0.08,
-      waning: 0.01,
-      engineered: true,
-      origin: { planetId: target.id, civId: civ.id, tick: w.tick, type: 'engineered' },
+      name: Names.engineeredName(), kind: 'virus', biochem: w.species[foe.speciesId].biochem, hosts: [foe.speciesId],
+      r0: U.range(2.5, 6), duration: U.range(1, 2.5), incubation: U.range(1.5, 4), lethality: U.range(0.15, 0.5),
+      mutation: 0.08, waning: 0.01, engineered: true, origin: { townId: target.id, planetId: target.planetId, civId: civ.id, tick: w.tick, type: 'engineered' },
     });
     Ds.seed(w, target, pa.id, 0.002);
     civ.bioUser = true;
     foe.bioVictim = true;
     w.bioweaponUses = (w.bioweaponUses || 0) + 1;
+    const o = { starId: w.planets[target.planetId].starId, townId: target.id, civIds: [civ.id, foe.id], imp: 2 };
     if (U.chance(0.6)) {
       pa.exposed = true;
-      GB.Sim.log(w, 'war', `ATROCITY: the ${civ.name} unleashes the engineered pathogen ${pa.name} on ${target.name}!`, { starId: target.starId, civIds: [civ.id, foe.id], imp: 2 });
+      GB.Sim.log(w, 'war', `ATROCITY: the ${civ.name} unleashes the engineered pathogen ${pa.name} on ${target.name}!`, o);
       for (const c of w.civs) {
         if (!c.alive || c === civ || !c.relations[civ.id]) continue;
         c.relations[civ.id].op -= 30;
@@ -430,7 +433,7 @@
       }
       if (ban) A.sanctions[civ.id] = w.tick + 120;
     } else {
-      GB.Sim.log(w, 'disease', `A strange, fast-acting illness erupts on ${target.name}. Its origin is unknown.`, { starId: target.starId, civIds: [foe.id], imp: 2 });
+      GB.Sim.log(w, 'disease', `A strange, fast-acting illness erupts in ${target.name}. Its origin is unknown.`, { ...o, civIds: [foe.id] });
     }
   };
 

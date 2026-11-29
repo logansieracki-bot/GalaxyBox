@@ -1,14 +1,16 @@
 # GalaxyBox
 
-A god-sandbox set in a spiral galaxy. Civilizations rise on their own: they research, settle
-worlds, scout hyperlanes, meet each other, trade, catch plagues, hold elections, stage coups and
-go to war. You watch from above and reach in with god powers.
+A god-sandbox set in a spiral galaxy. Every inhabited world is shared by rival nations. They found
+towns, research, trade, catch plagues, convert to new faiths, hold elections, stage coups and fight.
+Once one of them builds rockets it can claim the other worlds of its star, and better engines reach
+farther stars over time. You watch from orbit, or land on a world and watch individual towns,
+people and armies, and you can reach in with god powers.
 
 It's plain HTML5 canvas and JavaScript with no dependencies and no build step.
 
 ## Play
 
-Open `index.html` in any modern browser. That's it.
+Open `index.html` in any modern browser.
 
 If your browser blocks local files, serve the folder:
 
@@ -18,149 +20,138 @@ python3 -m http.server 8000
 
 then visit <http://localhost:8000>.
 
-To get a single file you can send to someone, run `node tools/build.js`. It writes `dist/galaxybox.html`
+For a single file you can send to someone, run `node tools/build.js`. It writes `dist/galaxybox.html`
 with everything inlined.
+
+### GitHub Pages
+
+`.github/workflows/pages.yml` tests the simulation on every push. On the repository's default
+branch it also publishes the game to GitHub Pages. To turn publishing on, open the repository's
+**Settings → Pages** and set **Source** to **GitHub Actions**. The game is then served at
+`https://<owner>.github.io/<repo>/`, and the single-file version is at `galaxybox.html`.
 
 ### Controls
 
-| Input | Action |
-| --- | --- |
-| Drag / scroll / pinch | Pan and zoom. Zoom in close to see planets orbit their stars. |
-| Click | Inspect a star, planet, fleet or civilization (or apply the selected power) |
-| `Space` | Pause / resume |
-| `1`–`4` | Simulation speed |
-| `W A S D` / arrows | Pan |
-| `+` / `-` | Zoom |
-| `F` | Center on the selection |
-| `H` | Show the whole galaxy |
-| `Esc` / right-click | Back to Inspect |
+| Input | Galaxy map | On a world |
+| --- | --- | --- |
+| Drag | Pan | Spin the globe / pan the map |
+| Scroll or pinch | Zoom; close in to see planets orbit | Zoom from orbit down to the surface and back |
+| Click | Inspect a star, planet, ship or nation | Inspect a town, person, army or refugee column |
+| Double-click a planet | Visit that world | |
+| `Space` | Pause | Pause |
+| `1`–`4` / `1`–`8` | Galaxy speed (months per second) | World speed, ½× to 100× (days per second) |
+| `Esc` | Back to Inspect | Back to Inspect, then back to the galaxy |
+| `W A S D`, `+`/`-`, `F` | Pan, zoom, focus selection | Same |
 
-Map modes in the top bar: **Political**, **Diplomacy** (select a civ to see who loves or hates it),
-**Disease**, **Trade** and **Species**.
+Galaxy map modes: Political, Diplomacy (select a nation first), Disease, Faith, Trade, Species.
+World map modes: Nations, Faith, Disease, Terrain.
 
 ## What's simulated
 
-One tick is one month.
+The galaxy ticks once a month. Inside a world, time runs in days and the rest of the galaxy keeps
+ticking every 30 days.
 
-### Space and expansion
-- Procedural spiral galaxy with 80–420 stars of different spectral classes, planets in orbital zones
-  (molten inner worlds, habitable middle band, gas and ice giants outside) and a hyperlane network.
-- Species prefer particular climates (temperature × humidity). Carbon, silicon (lithoid) and synthetic
-  biochemistries each have their own habitability rules.
-- Technology across five fields (propulsion, weaponry, medicine, biology, society), 10 levels each.
-  Civilizations progress from planet-bound to interplanetary (settle their home system), to FTL
-  (cross hyperlanes), and on to Galactic and Transcendent eras. Pressure domes open barren worlds;
-  floating habitats eventually open gas giants.
-- Scouts explore and reveal the map. Colony ships carry settlers (and sometimes disease).
-- Ancient ruins can be excavated for lost technology, and occasionally release something that was sleeping.
+### Worlds and nations
+- Each planet has a procedural surface: continents, oceans, forests, deserts, ice caps, mountains,
+  lava seas and craters, depending on its type. You see it first as a spinning globe with an
+  atmosphere, clouds, a day/night side and city lights, then as a pixel-art map once you zoom in.
+- **Towns** are the unit of population, disease, faith and ownership. A world can be split between
+  several nations, and homeworlds start with two to five rival kingdoms.
+- Nations send settlers to found new towns. Armies of named generals march between towns, fight
+  battles and besiege cities. Named citizens walk the roads, missionaries spread their faith and
+  refugee columns flee war and plague.
+
+### Getting off-world
+- Everyone starts planet-bound. The first rockets can only reach the other worlds of the home star.
+  Each propulsion breakthrough extends the reach to the nearest stars, then farther ones.
+- The first nation to plant a flag on another world starts a **space race**. Landing on a world
+  someone else already claims angers them.
+- Colonies grow restless with distance and time, and can declare independence.
+- Ships fly curved transfer arcs between stars within range, hopping through waypoints on long
+  trips. Their routes and engine trails are drawn on the map. War fleets win orbit, then land
+  troops who fight on the ground.
 
 ### Disease
-- Every world runs its own **SEIR epidemic**: susceptible → exposed (incubating) → infected →
+- Every town runs its own **SEIR epidemic**: susceptible, exposed (incubating), infected, then
   recovered/immune or dead. Immunity wanes over time.
-- Pathogens have R₀, incubation, illness length, fatality rate and mutation rate. They spread between
-  worlds in a system, along hyperlanes, over **trade routes**, and aboard colony ships and invasion fleets.
-- **Mutation** produces new strains (Crimson Pox-β, -γ …) that escape existing immunity and vaccines.
-  Strains can make **cross-species jumps**.
-- Natural outbreaks are more common on dense, jungle and ocean worlds.
-- Governments **detect** outbreaks, research **vaccines** (with partial head starts against related
-  strains), roll them out (slower in societies prone to vaccine hesitancy), and share them with allies.
-- **Quarantine** is political. It cuts spread but hurts the economy and stability. Authoritarian states
-  impose it quickly. Libertarian ones wait, and mass protests can end it early. Some leaders deny the
-  epidemic exists.
-- Pandemic deaths hurt stability, cost incumbents elections, and create **blame** toward the
-  civilization a disease came from.
-- Militaristic civilizations with advanced biology may deploy **engineered bioweapons** in war. If
-  exposed, they're condemned and sanctioned.
+- Pathogens spread along roads between towns, between worlds of a system, to neighbouring stars and
+  along trade routes. They also travel with refugees, settlers, colony ships and invading armies.
+- Mutation produces new strains that escape immunity and can jump to other species. Natural
+  outbreaks favour dense, wet worlds; some come from ancient ruins.
+- Governments detect outbreaks, research and share vaccines, quarantine (or are forced by protests
+  to stop), or deny the problem. Faith matters too: healing faiths cut deaths and apocalyptic
+  ones breed vaccine refusal. Pandemics cost incumbents elections and create blame between nations.
+- Militaristic nations may use engineered bioweapons. If exposed, they're condemned and sanctioned.
 
-### Politics
-- Each civilization has **factions** on five ideological axes: authoritarian/libertarian,
-  collectivist/free-market, xenophile/xenophobe, militarist/pacifist, spiritualist/materialist.
-- **Governments**: direct democracy, republic, constitutional and absolute monarchy, military junta,
-  theocracy, technocracy, corporate oligarchy, one-party state, anarcho-commune, hive mind and
-  machine intelligence. Each has its own stability, efficiency, coup risk and succession rules.
-- **Leaders** with traits (charismatic, paranoid, warmonger, corrupt, populist …) age, die of old age
-  or plague, or get assassinated.
-- **Elections** with incumbency effects. War weariness and epidemic deaths punish whoever is in power.
-  Authoritarian winners can suspend the constitution.
-- **Stability** depends on the government, the ruling faction's support, overextension (too many worlds
-  for its administration), war weariness, deaths, quarantines, alien minorities under xenophobic rule,
-  and unrest.
-- Instability brings **coups**, **revolutions**, **succession crises**, **civil wars** and **secession**
-  of restless or alien-populated worlds. Kindred nations can peacefully **reunite**. Advanced societies
-  risk a **machine uprising**.
-- Events shift faction support. War rallies militarists, defeat empowers pacifists, plague strengthens
-  authoritarians, and first contact energizes xenophiles or xenophobes.
+### Politics, faith and intrigue
+- Factions on five ideological axes, twelve government types, leaders with traits, elections,
+  coups, revolutions, succession crises, civil wars, secession and peaceful unions.
+- **Faiths** begin with prophets, more often in devout nations and in times of plague or war. They
+  spread town to town, split into sects, become state religions and start holy wars.
+- **Refugees** flee war, plague, famine and persecution. Xenophobic nations turn them away, and
+  they can carry disease with them.
+- **Espionage**: rival nations steal technology, sabotage industry, stir up colonies and meddle in
+  elections. Getting caught causes a scandal.
+- Diplomacy covers trade, pacts, alliances and many kinds of war goal (including territorial
+  claims and unification wars on shared homeworlds), and a Galactic Assembly that votes on
+  ceasefires, sanctions, a health accord, a bioweapons ban and refugee protection.
 
-### Diplomacy and war
-- Opinions driven by ideology, species, border friction, grievances, pandemic blame and common enemies.
-- Trade agreements (an economic bonus and a disease vector), non-aggression pacts and defensive alliances.
-- Wars with goals (conquest, border dispute, holy war, purification, liberation, ideological crusade,
-  revenge), alliance call-ins, fleet battles, sieges with orbital bombardment, invasions, war score,
-  war weariness, capitulation, white peace and truces.
-- The **Galactic Assembly** forms once enough spacefaring civilizations know each other. It votes,
-  weighted by population, on ceasefires, a health accord (shared vaccines), a bioweapons ban,
-  free trade and sanctions against aggressors.
-- Space monsters roam, eat ships and feed on populations until a fleet slays them.
+### The cosmos
+- **Supernovas** send out a shockwave that crosses hundreds of light-years over several years.
+  Systems near the blast are sterilized and their atmospheres stripped. Farther ones are scorched
+  and irradiated. Massive stars hit by the wave can explode in turn, and a nebula is left behind.
+- **Black holes** keep growing. They pull nearby stars into a slow spiral and swallow them, poison
+  nearby worlds with radiation and destroy any ship that strays too close.
+- **New stars** are born inside a dusty disk. Their planets condense as glowing protoplanets over
+  decades and only later cool into habitable or barren worlds.
 
 ## God powers
 
-| Group | Power | Effect |
-| --- | --- | --- |
-| Life | Seed Life | A new species awakens on an empty rocky world |
-| | Uplift | +1 level in every technology |
-| | Bless | Cures all disease, raises stability and development |
-| | Terraform | Turns a world into its inhabitants' ideal climate |
-| Plague | Plague | Design a pathogen (R₀, fatality, incubation, duration, mutation, hosts) and release it |
-| | Cure | Clears disease from a system and grants vaccines |
-| | Mutate | Forces new strains on a planet |
-| Politics | Revolution | Topples the government, possibly causing civil war |
-| | Assassinate | Kills the leader |
-| | Provoke War | Declares war on the civ's most hated neighbor |
-| | Force Peace | Ends all of a civ's wars |
-| | Sow Discord | Poisons every relationship it has |
-| Cosmos | Asteroid / Supernova / Black Hole | Destruction at different scales; black holes block hyperlanes |
-| | Space Monster | Unleashes a roaming leviathan |
-| | Create Star | Adds a new star system wherever you click |
+| Group | Powers |
+| --- | --- |
+| Life | Seed Life (anywhere on a world), Uplift, Bless, Terraform |
+| Plague | Plague designer (R₀, fatality, incubation, duration, mutation, hosts), Cure, Mutate |
+| Politics | Revolution, Assassinate, Provoke War, Force Peace, Sow Discord |
+| Intrigue | Rig Election (you pick the winner), Propaganda (you pick the ideology), Leak Secrets, Steal Tech, Found Religion |
+| Cosmos | Asteroid (lands where you click on a world), Supernova, Black Hole, Space Monster, Create Star |
 
-Save and Load store one galaxy in the browser's local storage.
+Save and Load keep one galaxy in the browser's local storage.
 
 ## Project layout
 
 ```
-index.html        page shell
-css/style.css     UI styles
-js/util.js        seeded RNG (saveable state), math, formatting
-js/names.js       per-species languages; names for stars, nations, factions and diseases
-js/data.js        planet/star types, governments, leader traits, technologies
-js/galaxy.js      galaxy generation, hyperlanes, pathfinding
-js/species.js     species biology, habitability, carrying capacity
-js/civ.js         civilizations: economy, research, colonization
-js/politics.js    factions, governments, leaders, elections, coups, revolutions, civil wars
-js/diplomacy.js   relations, treaties, wars, peace, Galactic Assembly, unions
-js/disease.js     SEIR epidemics, spread, mutation, vaccines, quarantine, bioweapons
-js/fleets.js      ships, scouting, colonization, battles, sieges, military AI, monsters
-js/sim.js         world creation, monthly tick, cosmic events, save/load
-js/powers.js      god powers
-js/render.js      canvas renderer
-js/ui.js          panels, chronicle, modals, input
-js/main.js        boot and game loop
-tools/            headless runner, browser smoke test, stress test, single-file build
+index.html          page shell
+css/style.css       UI styles
+js/util.js          seeded RNG, noise, math, formatting
+js/names.js         per-species languages; names for stars, nations, towns, faiths, diseases
+js/data.js          planet/star types, governments, traits, technologies, rocket ranges, tenets
+js/galaxy.js        galaxy generation, neighbour graph, rocket routes, curved flight paths
+js/surface.js       planet surface maps, landmasses and town sites
+js/species.js       species biology and habitability
+js/towns.js         towns: growth, unrest, settling new land
+js/civ.js           nations: ownership, economy, research, space colonization
+js/politics.js      factions, elections, coups, revolutions, civil wars, independence
+js/religion.js      faiths: prophets, conversion, schisms
+js/diplomacy.js     relations, treaties, wars, unions, Galactic Assembly
+js/disease.js       SEIR epidemics, spread, mutation, vaccines, quarantine, bioweapons
+js/ground.js        armies, battles, sieges, landings
+js/migration.js     settlers and refugees
+js/espionage.js     spies and election meddling
+js/fleets.js        ships, scouting, colony and refugee ships, space battles, monsters
+js/cosmos.js        supernova shockwaves, black holes, star formation
+js/sim.js           world creation, monthly tick, day clock, save/load
+js/powers.js        god powers
+js/render.js        galaxy renderer
+js/worldview.js     world renderer: globe, pixel map, people, armies, effects
+js/ui.js            panels, chronicle, modals, input
+js/main.js          boot and game loop
+tools/              headless runner, stress test, browser smoke test, single-file build
 ```
 
-The simulation files (`util` through `powers`) don't touch the DOM, so they run in Node.
+The simulation files run in Node without a browser:
 
 ```bash
 node tools/headless.js 300 12345   # simulate 300 years with seed 12345 and print a summary
-node tools/stress.js               # long runs across several seeds with random god interventions
+node tools/stress.js               # long runs with random god interventions (--quick for CI)
 node tools/smoke.js out/           # browser test with screenshots (needs Playwright)
 ```
-
-## Ideas for next steps
-
-- Planet-level view with cities, orbital stations and a population breakdown by species
-- Migration and refugees fleeing wars and plagues
-- Trade goods and resource scarcity driving conflict
-- Religions that spread like ideas between worlds
-- Espionage, propaganda and election interference as god powers
-- Megastructures (Dyson swarms, ring worlds) for late-era civilizations
-- Charts per civilization and a timeline scrubber for replaying history

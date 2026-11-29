@@ -66,7 +66,7 @@
   };
 
   S.habitability = function (sp, p, bio = 0) {
-    if (!sp || p.destroyed) return 0;
+    if (!sp || p.destroyed || p.type === 'proto') return 0;
     const pt = D.PT[p.type];
     if (sp.biochem === 'synthetic') return pt.giant ? (bio >= 5 ? 0.15 : 0) : pt.hab ? 0.65 : 0.55;
     if (pt.giant) return bio >= 7 ? 0.08 + (bio - 7) * 0.03 : 0;
@@ -76,14 +76,14 @@
     }
     if (!pt.hab) return bio >= 3 ? Math.min(0.35, (bio - 2) * 0.045) : 0;
     const home = D.PT[sp.biome] && D.PT[sp.biome].hab ? D.PT[sp.biome] : D.PT.terran;
-    const d = Math.hypot(home.temp - pt.temp, home.wet - pt.wet);
+    const d = U.hyp(home.temp - pt.temp, home.wet - pt.wet);
     return U.clamp(1 - d * 0.3 + bio * 0.025, 0.1, 1);
   };
 
-  // Carrying capacity in millions.
+  // Carrying capacity of a whole planet in millions (before town development).
   S.capacity = function (p, hab, civ) {
     const bio = civ ? civ.tech.biology : 0;
-    return Math.max(0.2, p.size * 800 * hab * (1 + 0.12 * bio) * (0.65 + 0.35 * p.dev));
+    return Math.max(0.2, p.size * 800 * hab * (1 + 0.12 * bio));
   };
 
   S.describe = function (sp) {
