@@ -270,7 +270,7 @@
     // restless worlds break away; colonies first
     if (civ.townIds.length >= 4) {
       const cap = w.towns[civ.capital];
-      const cand = civ.townIds.map((id) => w.towns[id]).filter((t) => t.id !== civ.capital && t.unrest > 80 && w.tick - t.founded > 300);
+      const cand = civ.townIds.map((id) => w.towns[id]).filter((t) => t.ownerId === civ.id && t.id !== civ.capital && t.unrest > 80 && w.tick - t.founded > 300);
       if (cand.length && U.chance(0.05)) {
         const seed = U.maxBy(cand, (t) => t.unrest + (t.planetId !== cap.planetId ? 15 : 0));
         let group;
@@ -320,7 +320,7 @@
   }
 
   P.civilWar = function (w, civ, rebelIdx, kind) {
-    const towns = civ.townIds.filter((id) => id !== civ.capital).map((id) => w.towns[id]);
+    const towns = civ.townIds.filter((id) => id !== civ.capital && w.towns[id].ownerId === civ.id && !w.towns[id].dead).map((id) => w.towns[id]);
     if (!towns.length) return null;
     const cp = where(w, w.towns[civ.capital]);
     const seed = U.maxBy(towns, (t) => { const p = where(w, t); return t.unrest + U.hyp(p[0] - cp[0], p[1] - cp[1]) * 0.6 + U.rand() * 25; });

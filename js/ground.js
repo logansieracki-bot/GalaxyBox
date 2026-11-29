@@ -267,7 +267,6 @@
     def.stats.deathsWar += cas;
     w.stats.warDeaths += cas;
     GB.Migration.flee(w, t, 'war', 0.06);
-    t.ownerId = att.id;
     t.unrest = t.speciesId === att.speciesId ? 55 : 80;
     t.dev *= 0.85;
     t.siege = null;
@@ -286,9 +285,7 @@
     if (wasCap) GB.Sim.log(w, 'war', `${t.name}, capital of the ${def.name}, falls to ${a.general} of the ${att.name}!`, { ...o, imp: 2 });
     else GB.Sim.log(w, 'war', `The ${att.name} captures ${t.name} on ${p.name} from the ${def.name}.`, { ...o, imp: 1 });
     GB.Sim.worldFx(w, p.id, { type: 'capture', townId: t.id });
-    w._terrDirty = true;
-    w._surfDirty = true;
-    GB.Civ.computeOwnership(w);
+    GB.Civ.moveTown(w, t, def, att);
   };
 
   // Troops land from orbit near an enemy town.

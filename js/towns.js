@@ -34,8 +34,10 @@
     };
     w.towns.push(t);
     p.townIds.push(t.id);
+    T.dirtySites(w, p.id);
     w._terrDirty = true;
     w._surfDirty = true;
+    w._ownDirty = true;
     return t;
   };
 
@@ -48,6 +50,8 @@
     t.infections = [];
     t.siege = null;
     p.townIds = p.townIds.filter((id) => id !== t.id);
+    T.dirtySites(w, p.id);
+    w._ownDirty = true;
     if (ruins && t.dev > 0.25 && !p.features.includes('ruins')) {
       p.features.push('ruins');
       p.ruinsOf = t.ownerId != null && w.civs[t.ownerId] ? w.civs[t.ownerId].name : null;
@@ -59,18 +63,26 @@
   // Sites on a planet that are far enough from every living town.
   T.freeSites = function (w, p, mass) {
     if (p.destroyed || p.type === 'proto') return [];
-    const live = T.of(w, p);
-    if (live.length >= GB.Surface.maxTowns(p)) return [];
-    const sites = GB.Surface.sites(p);
-    const pend = w._pendingSites || {};
-    return sites.filter((s, i) => {
-      if (mass != null && s.mass !== mass) return false;
-      if (pend[p.id + ':' + i]) return false;
-      for (const t of live) if (U.hyp((t.x - s.x) * 1.6, t.y - s.y) < 0.11) return false;
-      s.idx = i;
-      return true;
-    });
+    if (w._freeT !== w.tick || !w._free) { w._free = new Map(); w._freeT = w.tick; }
+    let list = w._free.get(p.id);
+    if (!list) {
+      const live = T.of(w, p);
+      if (live.length >= GB.Surface.maxTowns(p)) list = [];
+      else {
+        const sites = GB.Surface.sites(p);
+        const pend = w._pendingSites || {};
+        list = sites.filter((s, i) => {
+          if (pend[p.id + ':' + i]) return false;
+          for (const t of live) { const dx = (t.x - s.x) * 1.6, dy = t.y - s.y; if (dx * dx + dy * dy < 0.0121) return false; }
+          s.idx = i;
+          return true;
+        });
+      }
+      w._free.set(p.id, list);
+    }
+    return mass != null ? list.filter((s) => s.mass === mass) : list;
   };
+  T.dirtySites = (w, pid) => { if (w._free) w._free.delete(pid); };
 
   T.capacity = function (w, t, civ) {
     const p = w.planets[t.planetId];
@@ -157,9 +169,12 @@
     let best = null, bestScore = 0;
     for (const pid in byPlanet) {
       const p = w.planets[pid];
+      const free = T.freeSites(w, p);
+      if (!free.length) continue;
       for (const t of byPlanet[pid]) {
         if (t.pop < (t._K || 1) * 0.55 || t.siege) continue;
-        for (const s of T.freeSites(w, p, crossSea ? null : t.mass)) {
+        for (const s of free) {
+          if (!crossSea && s.mass !== t.mass) continue;
           const d = U.hyp((s.x - t.x) * 1.6, s.y - t.y);
           const sc = (s.q + 0.3) / (0.05 + d);
           if (sc > bestScore) { bestScore = sc; best = { from: t, site: s, p }; }

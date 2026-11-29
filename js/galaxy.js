@@ -275,7 +275,8 @@
     const h = new U.Heap();
     dist[from] = 0;
     h.push(0, from);
-    const R = Math.min(range, 2000);
+    // long hops are never needed to find a route: intermediate stars are always closer than this
+    const R = Math.min(range, 360);
     while (h.size) {
       const u = h.pop();
       if (u === to) break;
@@ -302,12 +303,33 @@
 
   // Stars a civilization's rockets can reach (within range of any star where it has towns).
   G.reachable = function (w, fromStars, range) {
-    const res = new Set(fromStars);
-    if (range <= 0) return res;
-    for (const sid of fromStars) {
-      const s = w.stars[sid];
-      for (const t of G.starsNear(w, s.x, s.y, Math.min(range, 2500))) if (t.cls !== 'BH' && !t.gone) res.add(t.id);
+    if (range <= 0) return new Set(fromStars);
+    // cached per (sources, range) for the current tick
+    const key = range + ':' + fromStars.length + ':' + (fromStars[0] || 0) + ':' + (fromStars[fromStars.length - 1] || 0);
+    const cache = w._reachCache && w._reachT === w.tick ? w._reachCache : (w._reachCache = new Map());
+    w._reachT = w.tick;
+    const hit = cache.get(key);
+    if (hit) return hit;
+    let res;
+    if (range >= w.radius * 2.6) {
+      res = new Set();
+      for (const t of w.stars) if (t.cls !== 'BH' && !t.gone) res.add(t.id);
+    } else {
+      const seen = new Uint8Array(w.stars.length);
+      for (const sid of fromStars) seen[sid] = 1;
+      const r2 = range * range;
+      for (const t of w.stars) {
+        if (seen[t.id] || t.cls === 'BH' || t.gone) continue;
+        for (const sid of fromStars) {
+          const s = w.stars[sid];
+          const dx = s.x - t.x, dy = s.y - t.y;
+          if (dx * dx + dy * dy <= r2) { seen[t.id] = 1; break; }
+        }
+      }
+      res = new Set();
+      for (let i = 0; i < seen.length; i++) if (seen[i]) res.add(i);
     }
+    cache.set(key, res);
     return res;
   };
 

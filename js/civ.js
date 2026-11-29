@@ -116,7 +116,8 @@
       civ.alienPop = 0;
       civ._planetSet = new Set();
     }
-    const pOwn = new Map();
+    for (const p of w.planets) { p._own = null; p._sp = null; }
+    const touched = [];
     for (const t of w.towns) {
       if (t.dead) continue;
       const civ = t.ownerId != null ? w.civs[t.ownerId] : null;
@@ -124,47 +125,50 @@
       civ.townIds.push(t.id);
       civ.pop += t.pop;
       if (t.speciesId !== civ.speciesId) civ.alienPop += t.pop;
-      let po = pOwn.get(t.planetId);
-      if (!po) pOwn.set(t.planetId, (po = { own: {}, sp: {} }));
-      po.own[civ.id] = (po.own[civ.id] || 0) + t.pop + 0.01;
-      po.sp[t.speciesId] = (po.sp[t.speciesId] || 0) + t.pop + 0.01;
+      const p = w.planets[t.planetId];
+      if (!p._own) { p._own = []; p._sp = []; touched.push(p); }
+      addTo(p._own, civ.id, t.pop + 0.01);
+      addTo(p._sp, t.speciesId, t.pop + 0.01);
     }
-    const starOwn = new Map();
+    for (const s of w.stars) s._own = null;
     for (const p of w.planets) {
-      const po = pOwn.get(p.id);
-      p.pop = 0;
-      if (!po) { p.ownerId = null; p.speciesId = null; p.owners = []; continue; }
+      if (!p._own) { p.pop = 0; p.ownerId = null; p.speciesId = null; if (!p.owners || p.owners.length) p.owners = []; continue; }
+      const o = p._own;
       let best = null, bv = -1, tot = 0;
-      for (const k in po.own) { tot += po.own[k]; if (po.own[k] > bv) { bv = po.own[k]; best = +k; } }
-      p.pop = Math.max(0, tot - Object.keys(po.own).length * 0.01);
-      p.ownerId = best;
-      p.owners = Object.keys(po.own).map(Number);
-      let bs = null; bv = -1;
-      for (const k in po.sp) if (po.sp[k] > bv) { bv = po.sp[k]; bs = +k; }
-      p.speciesId = bs;
-      let so = starOwn.get(p.starId);
-      if (!so) starOwn.set(p.starId, (so = {}));
-      for (const k in po.own) {
-        so[k] = (so[k] || 0) + po.own[k] + 1000;
-        const c = w.civs[k];
+      const owners = [];
+      for (let i = 0; i < o.length; i += 2) {
+        tot += o[i + 1];
+        owners.push(o[i]);
+        if (o[i + 1] > bv) { bv = o[i + 1]; best = o[i]; }
+        const c = w.civs[o[i]];
         c.planetIds.push(p.id);
         c._planetSet.add(p.id);
       }
+      p.pop = Math.max(0, tot - owners.length * 0.01);
+      p.ownerId = best;
+      p.owners = owners;
+      let bs = null;
+      bv = -1;
+      for (let i = 0; i < p._sp.length; i += 2) if (p._sp[i + 1] > bv) { bv = p._sp[i + 1]; bs = p._sp[i]; }
+      p.speciesId = bs;
+      const st = w.stars[p.starId];
+      if (!st._own) st._own = [];
+      for (let i = 0; i < o.length; i += 2) addTo(st._own, o[i], o[i + 1] + 1000);
     }
     let changed = false;
     for (const s of w.stars) {
-      const so = starOwn.get(s.id);
       let owner = null;
-      if (so) {
+      if (s._own) {
         let bv = -1;
-        for (const k in so) {
-          if (so[k] > bv) { bv = so[k]; owner = +k; }
-          w.civs[k].allStars.push(s.id);
+        for (let i = 0; i < s._own.length; i += 2) {
+          if (s._own[i + 1] > bv) { bv = s._own[i + 1]; owner = s._own[i]; }
+          w.civs[s._own[i]].allStars.push(s.id);
         }
       }
       if (s.owner !== owner) { s.owner = owner; changed = true; }
       if (owner != null) w.civs[owner].starIds.push(s.id);
     }
+    void touched;
     if (changed) w._terrDirty = true;
     for (const civ of w.civs) {
       if (!civ.alive || !civ.townIds.length) continue;
@@ -177,6 +181,34 @@
       if (civ.pop > civ.stats.peakPop) civ.stats.peakPop = civ.pop;
       if (civ.planetIds.length > civ.stats.peakPlanets) civ.stats.peakPlanets = civ.planetIds.length;
     }
+    w._ownDirty = false;
+  };
+  function addTo(arr, id, v) {
+    for (let i = 0; i < arr.length; i += 2) if (arr[i] === id) { arr[i + 1] += v; return; }
+    arr.push(id, v);
+  }
+
+  // Cheap incremental transfer of one town (full aggregates are rebuilt at the end of the tick).
+  C.moveTown = function (w, t, from, to) {
+    t.ownerId = to.id;
+    if (from) {
+      const i = from.townIds.indexOf(t.id);
+      if (i >= 0) from.townIds.splice(i, 1);
+      from.pop -= t.pop;
+      if (!from.townIds.some((id) => w.towns[id].planetId === t.planetId)) {
+        from.planetIds = from.planetIds.filter((pid) => pid !== t.planetId);
+        if (from._planetSet) from._planetSet.delete(t.planetId);
+      }
+      if (from.capital === t.id && from.townIds.length) from.capital = U.maxBy(from.townIds.map((id) => w.towns[id]), (q) => q.pop).id;
+    }
+    to.townIds.push(t.id);
+    to.pop += t.pop;
+    if (!to._planetSet || !to._planetSet.has(t.planetId)) { to.planetIds.push(t.planetId); if (to._planetSet) to._planetSet.add(t.planetId); }
+    const p = w.planets[t.planetId];
+    if (p.owners && !p.owners.includes(to.id)) p.owners.push(to.id);
+    w._terrDirty = true;
+    w._surfDirty = true;
+    w._ownDirty = true;
   };
 
   C.atWarAny = (w, civ) => (w._enemies[civ.id] ? w._enemies[civ.id].size > 0 : false);
@@ -352,6 +384,7 @@
     source.pop -= colonists;
     civ.ep -= cost;
     (w._pendingSites || (w._pendingSites = {}))[target.p.id + ':' + target.site.idx] = 1;
+    GB.Towns.dirtySites(w, target.p.id);
     const f = F.create(w, civ.id, 'colony', srcStar, 0, {
       targetPlanet: target.p.id, site: target.site.idx, pop: colonists,
       speciesId: source.speciesId, religionId: source.religionId, fromTown: source.id,

@@ -61,6 +61,7 @@
   }
 
   function apply(w, id, t, opts = {}) {
+    w._ownDirty = true;
     const Sim = GB.Sim, P = GB.Politics, Dp = GB.Diplomacy;
     const def = BY[id];
     if (!def) return fail('Unknown power');

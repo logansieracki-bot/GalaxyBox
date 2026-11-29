@@ -33,7 +33,7 @@
       cause: o.cause || null,
     };
     for (const inf of from.infections) if (inf.i > 0.003 && U.chance(Math.min(0.9, inf.i * 30))) { m.carrier = inf.pid; break; }
-    if (m.site) (w._pendingSites || (w._pendingSites = {}))[p.id + ':' + m.site.idx] = 1;
+    if (m.site) { (w._pendingSites || (w._pendingSites = {}))[p.id + ':' + m.site.idx] = 1; GB.Towns.dirtySites(w, p.id); }
     w.migrants.push(m);
     return m;
   };
@@ -103,17 +103,18 @@
     let mode = 'walk';
     if (!dest && civ && civ.tech.propulsion >= 1) {
       // flee off-world to the nearest friendly world in reach
-      const reach = GB.Galaxy.reachable(w, [p.starId], GB.Civ.range(civ));
+      // candidate havens: the nation's own towns elsewhere, then friendly capitals
+      const range = GB.Civ.range(civ);
+      const here = w.stars[p.starId];
+      const cands2 = civ.townIds.map((id) => w.towns[id]).filter((q) => q.planetId !== p.id);
+      for (const o of GB.Diplomacy.tradePartners(w, civ)) cands2.push(w.towns[o.capital]);
       let best = null, bd = Infinity;
-      for (const sid of reach) {
-        for (const pid of w.stars[sid].planetIds) {
-          if (pid === p.id) continue;
-          for (const q of GB.Towns.of(w, w.planets[pid])) {
-            if (!welcomes(w, q, t)) continue;
-            const d = GB.Galaxy.dist(w.stars[sid], w.stars[p.starId]) - (q.ownerId === t.ownerId ? 40 : 0);
-            if (d < bd) { bd = d; best = q; }
-          }
-        }
+      for (const q of cands2) {
+        if (!q || q.dead || !welcomes(w, q, t)) continue;
+        const d = GB.Galaxy.dist(w.stars[w.planets[q.planetId].starId], here);
+        if (d > Math.max(range, 1)) continue;
+        const score = d - (q.ownerId === t.ownerId ? 40 : 0);
+        if (score < bd) { bd = score; best = q; }
       }
       if (best) { dest = best; mode = 'ship'; }
     }

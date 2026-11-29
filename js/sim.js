@@ -141,7 +141,7 @@
     w.tick++;
     const Dp = GB.Diplomacy;
     Dp.computeEnemies(w);
-    GB.Civ.computeOwnership(w);
+    if (w._ownDirty !== false) GB.Civ.computeOwnership(w);
     GB.Towns.update(w);
     GB.Disease.update(w);
     GB.Disease.natural(w);
